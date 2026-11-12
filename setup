@@ -1,0 +1,609 @@
+#!/usr/bin/env python3
+"""setup: install, link and verify this workstation's modules.
+
+Public modules live in <root>/modules/<name>/; the private overlay repo (default
+~/setting-private, or $SETUP_PRIVATE) may add files and links under the same module names.
+Standard library only (Python >= 3.11 for tomllib). See docs/module-contract.md.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import filecmp
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+
+
+def out(sym: str, msg: str) -> None:
+    print(f"  {sym}  {msg}", flush=True)
+
+
+def expand(p: str) -> Path:
+    return Path(os.path.expandvars(os.path.expanduser(p)))
+
+
+# --------------------------------------------------------------------------- model
+
+@dataclass
+class Link:
+    src: Path          # resolved source (private overlay file wins over public)
+    dst: Path
+    ignore: list[str] = field(default_factory=list)
+    origin: str = "public"   # public | private
+
+
+@dataclass
+class Secret:
+    name: str
+    check: str
+    how: str
+    path: str = ""
+
+
+@dataclass
+class Module:
+    name: str
+    purpose: str = ""
+    depends: list[str] = field(default_factory=list)
+    needs: list[str] = field(default_factory=list)
+    links: list[Link] = field(default_factory=list)
+    secrets: list[Secret] = field(default_factory=list)
+    public_dir: Path | None = None
+    private_dir: Path | None = None
+
+    def script(self, which: str, origin: str) -> Path | None:
+        d = self.public_dir if origin == "public" else self.private_dir
+        if d is None:
+            return None
+        p = d / which
+        return p if p.is_file() else None
+
+
+class SetupError(Exception):
+    pass
+
+
+def private_root(arg: str | None) -> Path | None:
+    cand = arg or os.environ.get("SETUP_PRIVATE") or str(Path.home() / "setting-private")
+    p = expand(cand)
+    return p if (p / "modules").is_dir() or (p / "hosts").is_dir() else None
+
+
+def _load_toml(p: Path) -> dict:
+    with p.open("rb") as f:
+        return tomllib.load(f)
+
+
+def load_modules(root: Path, priv: Path | None) -> dict[str, Module]:
+    mods: dict[str, Module] = {}
+    for d in sorted((root / "modules").glob("*/module.toml")):
+        data = _load_toml(d)
+        mdir = d.parent
+        m = Module(name=data.get("name", mdir.name), purpose=data.get("purpose", ""),
+                   depends=list(data.get("depends", [])), needs=list(data.get("needs", [])),
+                   public_dir=mdir)
+        pdir = (priv / "modules" / mdir.name) if priv else None
+        if pdir is not None and pdir.is_dir():
+            m.private_dir = pdir
+        for ln in data.get("link", []):
+            src_rel = ln["src"]
+            src, origin = mdir / src_rel, "public"
+            if m.private_dir is not None and (m.private_dir / src_rel).exists():
+                src, origin = m.private_dir / src_rel, "private"
+            m.links.append(Link(src=src, dst=expand(ln["dst"]), ignore=list(ln.get("ignore", [])),
+                                origin=origin))
+        for s in data.get("secret", []):
+            m.secrets.append(Secret(s["name"], s["check"], s["how"], s.get("path", "")))
+        mods[m.name] = m
+    if priv is not None and (priv / "modules").is_dir():
+        for d in sorted((priv / "modules").iterdir()):
+            if not d.is_dir():
+                continue
+            m = mods.get(d.name)
+            if m is None:
+                m = Module(name=d.name, private_dir=d)
+                mods[d.name] = m
+            mt = d / "module.toml"
+            if not mt.is_file():
+                continue
+            data = _load_toml(mt)
+            if not m.purpose:
+                m.purpose = data.get("purpose", "")
+            m.depends += [x for x in data.get("depends", []) if x not in m.depends]
+            m.needs += [x for x in data.get("needs", []) if x not in m.needs]
+            for ln in data.get("link", []):
+                m.links.append(Link(src=d / ln["src"], dst=expand(ln["dst"]),
+                                    ignore=list(ln.get("ignore", [])), origin="private"))
+            for s in data.get("secret", []):
+                m.secrets.append(Secret(s["name"], s["check"], s["how"], s.get("path", "")))
+    return mods
+
+
+def find_host_file(root: Path, priv: Path | None, host: str) -> Path | None:
+    for base in ([priv] if priv else []) + [root]:
+        p = base / "hosts" / f"{host}.toml"
+        if p.is_file():
+            return p
+    return None
+
+
+def gui_session(host_cfg: dict) -> bool:
+    if "gui" in host_cfg:
+        return bool(host_cfg["gui"])
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        return True
+    if os.environ.get("XDG_SESSION_TYPE") in ("x11", "wayland"):
+        return True
+    try:
+        r = subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True,
+                           text=True, timeout=3)
+        return any(l.startswith(("DISPLAY=", "WAYLAND_DISPLAY=")) for l in r.stdout.splitlines())
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def order(mods: dict[str, Module], names: list[str]) -> list[str]:
+    seen: list[str] = []
+    stack: set[str] = set()
+
+    def visit(n: str) -> None:
+        if n in seen:
+            return
+        if n not in mods:
+            raise SetupError(f"unknown module: {n}")
+        if n in stack:
+            raise SetupError(f"dependency cycle at {n}")
+        stack.add(n)
+        for d in mods[n].depends:
+            visit(d)
+        stack.discard(n)
+        seen.append(n)
+
+    for n in names:
+        visit(n)
+    return seen
+
+
+# --------------------------------------------------------------------------- links
+
+def _tree_equal(a: Path, b: Path, ignore: list[str]) -> bool:
+    if a.is_file() and b.is_file():
+        return filecmp.cmp(a, b, shallow=False)
+    if not (a.is_dir() and b.is_dir()):
+        return False
+    ign = set(ignore) | {".git"}
+    dc = filecmp.dircmp(a, b, ignore=list(ign))
+    if dc.left_only or dc.right_only or dc.funny_files:
+        return False
+    _, mismatch, errors = filecmp.cmpfiles(a, b, dc.common_files, shallow=False)
+    if mismatch or errors:
+        return False
+    return all(_tree_equal(a / s, b / s, ignore) for s in dc.common_dirs)
+
+
+def link_state(ln: Link) -> str:
+    """ok | missing | same | differs | foreign | nosrc"""
+    if not ln.src.exists():
+        return "nosrc"
+    if ln.dst.is_symlink():
+        try:
+            return "ok" if ln.dst.resolve() == ln.src.resolve() else "foreign"
+        except OSError:
+            return "foreign"
+    if not ln.dst.exists():
+        return "missing"
+    return "same" if _tree_equal(ln.src, ln.dst, ln.ignore) else "differs"
+
+
+_BACKUP_TS = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def _backup(p: Path) -> Path:
+    """Move a live file aside into ~/.local/state/setup-backups/<time>/<path under $HOME>.
+
+    Never next to the original: a backup left in ~/.claude/skills, ~/.local/bin or
+    ~/.zshrc.d would be picked up as a skill, a command or a shell fragment.
+    """
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    home = Path.home()
+    try:
+        rel = p.relative_to(home)
+    except ValueError:
+        rel = p.relative_to(p.anchor)
+    b = state / "setup-backups" / _BACKUP_TS / rel
+    n = 1
+    while b.exists() or b.is_symlink():
+        b = b.with_name(f"{rel.name}.{n}")
+        n += 1
+    b.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(p), str(b))
+    return b
+
+
+def _symlink(ln: Link) -> None:
+    ln.dst.parent.mkdir(parents=True, exist_ok=True)
+    ln.dst.symlink_to(ln.src)
+
+
+def _diff_summary(ln: Link) -> str:
+    if ln.src.is_file() and ln.dst.is_file():
+        r = subprocess.run(["diff", "-u", str(ln.dst), str(ln.src)], capture_output=True, text=True)
+        lines = r.stdout.splitlines()
+        body = "\n".join("       " + l for l in lines[:40])
+        more = f"\n       ... ({len(lines) - 40} more lines)" if len(lines) > 40 else ""
+        return body + more
+    return "       (directories differ; compare with: diff -r <live> <repo>)"
+
+
+def apply_links(m: Module, dry: bool, mode: str = "install") -> bool:
+    """mode: install | replace (repo wins, back up live) | take-live (live wins, copied into repo)."""
+    ok = True
+    for ln in m.links:
+        st = link_state(ln)
+        tag = f"{ln.dst} -> {ln.src}" + (" [private]" if ln.origin == "private" else "")
+        if st == "ok":
+            out("=", f"link {tag}")
+        elif st == "nosrc":
+            out("!", f"link source missing: {ln.src}")
+            ok = False
+        elif st in ("missing", "same"):
+            if dry:
+                out("+", f"would link {tag}")
+                continue
+            if st == "same":
+                if ln.dst.is_dir() and not ln.dst.is_symlink():
+                    _backup(ln.dst)
+                else:
+                    ln.dst.unlink()
+            _symlink(ln)
+            out("+", f"link {tag}" + (" (identical file replaced by link)" if st == "same" else ""))
+        else:  # differs | foreign
+            if mode == "install":
+                out("!", f"{ln.dst} exists and differs from the repo; left alone ({st})")
+                if st == "differs":
+                    print(_diff_summary(ln))
+                out("!", f"  keep the repo version: setup adopt {m.name} --replace ; "
+                         f"keep the live version: setup adopt {m.name} --take-live")
+                ok = False
+                continue
+            if dry:
+                out("+", f"would {mode} {tag}")
+                continue
+            if mode == "replace":
+                b = _backup(ln.dst) if (ln.dst.exists() or ln.dst.is_symlink()) else None
+                _symlink(ln)
+                out("+", f"link {tag} (live kept as {b})")
+            elif mode == "take-live":
+                live = ln.dst.resolve() if ln.dst.is_symlink() else ln.dst
+                if ln.src.is_dir() and not ln.src.is_symlink():
+                    shutil.rmtree(ln.src)
+                elif ln.src.exists():
+                    ln.src.unlink()
+                if live.is_dir():
+                    shutil.copytree(live, ln.src, symlinks=True,
+                                    ignore=shutil.ignore_patterns(".git", *ln.ignore))
+                else:
+                    shutil.copy2(live, ln.src)
+                b = _backup(ln.dst)
+                _symlink(ln)
+                out("+", f"link {tag} (live content copied into the repo; live kept as {b})")
+    return ok
+
+
+# --------------------------------------------------------------------------- scripts
+
+def script_env(args, m: Module, host: str, host_file: Path | None, host_cfg: dict,
+               priv: Path | None, gui: bool) -> dict:
+    env = dict(os.environ)
+    # tools that modules install under ~/.local/bin must be found by later modules and by
+    # verify even before a new login shell has put that directory on PATH
+    local_bin = str(Path.home() / ".local/bin")
+    if local_bin not in env.get("PATH", "").split(":"):
+        env["PATH"] = local_bin + ":" + env.get("PATH", "")
+    cfg = host_cfg.get("module", {}).get(m.name, {})
+    env.update({
+        "SETUP_ROOT": str(ROOT),
+        "SETUP_PRIVATE": str(priv) if priv else "",
+        "SETUP_MODULE": m.name,
+        "SETUP_MODULE_DIR": str(m.public_dir or ""),
+        "SETUP_PRIVATE_MODULE_DIR": str(m.private_dir or ""),
+        "SETUP_HOST": host,
+        "SETUP_HOST_FILE": str(host_file or ""),
+        "SETUP_CFG": json.dumps(cfg),
+        "SETUP_DRY_RUN": "1" if args.dry_run else "0",
+        "SETUP_QUICK": "1" if getattr(args, "quick", False) else "0",
+        "SETUP_GUI": "1" if gui else "0",
+    })
+    return env
+
+
+def run_script(path: Path, env: dict) -> int:
+    print(f"  .  run {path}", flush=True)
+    return subprocess.run(["bash", str(path)], env=env).returncode
+
+
+# --------------------------------------------------------------------------- context
+
+@dataclass
+class Ctx:
+    args: argparse.Namespace
+    priv: Path | None
+    mods: dict[str, Module]
+    host: str
+    host_file: Path | None
+    host_cfg: dict
+    gui: bool
+
+    def selected(self, names: list[str], need_host: bool = False) -> list[str]:
+        if names:
+            return order(self.mods, names)
+        if self.host_cfg.get("modules"):
+            return order(self.mods, list(self.host_cfg["modules"]))
+        if need_host:
+            raise SetupError(f"no host file for '{self.host}' (looked for hosts/{self.host}.toml in "
+                             f"the private repo and this repo); name modules explicitly or create "
+                             f"one from hosts/example.toml")
+        return order(self.mods, sorted(self.mods))
+
+    def env(self, m: Module) -> dict:
+        return script_env(self.args, m, self.host, self.host_file, self.host_cfg, self.priv, self.gui)
+
+    def gui_skip(self, m: Module) -> bool:
+        return "gui" in m.needs and not self.gui
+
+
+def make_ctx(args) -> Ctx:
+    priv = private_root(args.private)
+    mods = load_modules(ROOT, priv)
+    host = args.host or socket.gethostname()
+    hf = find_host_file(ROOT, priv, host)
+    cfg = _load_toml(hf) if hf else {}
+    return Ctx(args, priv, mods, host, hf, cfg, gui_session(cfg))
+
+
+# --------------------------------------------------------------------------- commands
+
+def cmd_list(c: Ctx) -> int:
+    for n in sorted(c.mods):
+        m = c.mods[n]
+        where = "public+private" if m.public_dir and m.private_dir else ("private" if m.private_dir else "public")
+        needs = f" needs={','.join(m.needs)}" if m.needs else ""
+        print(f"{n:14} {where:15} {m.purpose}{needs}")
+    return 0
+
+
+def _verify(c: Ctx, m: Module) -> int:
+    rc = 0
+    for origin in ("public", "private"):
+        s = m.script("verify.sh", origin)
+        if s:
+            rc |= run_script(s, c.env(m))
+    for ln in m.links:
+        st = link_state(ln)
+        print(f"  {'ok  ' if st == 'ok' else 'FAIL'} link {ln.dst}: {st}")
+        rc |= 0 if st == "ok" else 1
+    return rc
+
+
+def cmd_install(c: Ctx) -> int:
+    names = c.selected(c.args.modules, need_host=not c.args.modules)
+    failed = []
+    for n in names:
+        m = c.mods[n]
+        print(f"== {n}: {m.purpose}")
+        blocked = [d for d in m.depends if d in failed]
+        if blocked:
+            out("-", f"skipped: depends on incomplete {', '.join(blocked)}")
+            failed.append(n)
+            continue
+        if c.gui_skip(m):
+            out("-", "skipped: needs a GUI session (host has none)")
+            continue
+        rc = 0
+        s = m.script("install.sh", "public")
+        if s:
+            rc |= run_script(s, c.env(m))
+        if rc == 0:
+            if not apply_links(m, c.args.dry_run):
+                rc = 1
+            s = m.script("install.sh", "private")
+            if s and rc == 0:
+                rc |= run_script(s, c.env(m))
+        if rc == 0 and not c.args.dry_run and not c.args.no_verify:
+            rc |= _verify(c, m)
+        if rc:
+            failed.append(n)
+            out("!", f"{n}: not complete (exit {rc}); continuing with modules that do not depend on it")
+    print(f"== done: {len(names) - len(failed)}/{len(names)} modules complete"
+          + (f"; incomplete: {', '.join(failed)}" if failed else ""))
+    return 1 if failed else 0
+
+
+def cmd_verify(c: Ctx) -> int:
+    names = c.selected(c.args.modules)
+    bad = []
+    for n in names:
+        m = c.mods[n]
+        print(f"== {n}")
+        if c.gui_skip(m):
+            out("-", "skipped: needs a GUI session")
+            continue
+        if _verify(c, m):
+            bad.append(n)
+    print(f"== verify: {len(names) - len(bad)}/{len(names)} pass" + (f"; failing: {', '.join(bad)}" if bad else ""))
+    return 1 if bad else 0
+
+
+def _git_dirty(repo: Path) -> list[str]:
+    if not (repo / ".git").exists():
+        return []
+    r = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True)
+    return [l for l in r.stdout.splitlines() if l.strip()]
+
+
+def cmd_status(c: Ctx) -> int:
+    names = c.selected(c.args.modules)
+    counts: dict[str, int] = {}
+    for n in names:
+        m = c.mods[n]
+        for ln in m.links:
+            st = link_state(ln)
+            counts[st] = counts.get(st, 0) + 1
+            if st != "ok" or c.args.verbose:
+                print(f"{n:14} {st:8} {ln.dst}")
+    print("links: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+    for repo in [ROOT] + ([c.priv] if c.priv else []):
+        d = _git_dirty(repo)
+        if d:
+            print(f"local edits (not drift; review and commit when ready) in {repo}: {len(d)} paths")
+            for l in d[:20]:
+                print(f"   {l}")
+    print(f"host: {c.host}  host file: {c.host_file or 'none'}  private repo: {c.priv or 'absent'}  gui: {c.gui}")
+    return 0 if set(counts) <= {"ok"} else 1
+
+
+def cmd_plan(c: Ctx) -> int:
+    names = c.selected(c.args.modules)
+    c.args.quick = True
+    human: list[str] = []
+    print(f"host {c.host}; host file {c.host_file or 'none'}; private repo {c.priv or 'absent (public-only mode)'}; gui {c.gui}")
+    for n in names:
+        m = c.mods[n]
+        if c.gui_skip(m):
+            print(f"{n:14} skip (needs gui)")
+            continue
+        states = [link_state(ln) for ln in m.links]
+        vrc = 0
+        for origin in ("public", "private"):
+            s = m.script("verify.sh", origin)
+            if s:
+                vrc |= subprocess.run(["bash", str(s)], env=c.env(m), capture_output=True).returncode
+        if vrc == 0 and all(s == "ok" for s in states):
+            st = "installed"
+        elif any(s in ("differs", "foreign") for s in states):
+            st = "drifted (live file differs; see setup status)"
+        else:
+            st = "missing"
+        print(f"{n:14} {st}")
+        if st != "installed":
+            human += [f"{n}: {x}" for x in m.needs if x not in ("gui",)]
+    if c.priv is None:
+        print("overlays skipped: private repo absent (run: setup private)")
+    if human:
+        print("human steps the install will stop at:")
+        for h in dict.fromkeys(human):
+            print(f"   {h}")
+    return 0
+
+
+def cmd_adopt(c: Ctx) -> int:
+    # exactly the named modules (or the host's list): never pull in dependencies, since
+    # --replace / --take-live must touch only what the user named
+    for n in c.args.modules:
+        if n not in c.mods:
+            raise SetupError(f"unknown module: {n}")
+    names = list(c.args.modules) or c.selected([])
+    mode = "replace" if c.args.replace else ("take-live" if c.args.take_live else "install")
+    ok = True
+    for n in names:
+        print(f"== {n}")
+        ok &= apply_links(c.mods[n], c.args.dry_run, mode)
+    return 0 if ok else 1
+
+
+def cmd_secrets(c: Ctx) -> int:
+    names = c.selected(c.args.modules if c.args.action == "list" else [])
+    missing = []
+    for n in names:
+        for s in c.mods[n].secrets:
+            r = subprocess.run(["bash", "-c", s.check], capture_output=True)
+            present = r.returncode == 0
+            print(f"{'ok  ' if present else 'MISS'} {n:12} {s.name}" + ("" if present else f"  -> {s.how}"))
+            if not present:
+                missing.append(s)
+    if c.args.action == "pull":
+        if not c.args.from_host or not c.args.yes:
+            raise SetupError("secrets pull needs --from HOST and --yes NAME[,NAME...] (names as listed)")
+        want = {x.strip() for x in c.args.yes.split(",")}
+        for s in missing:
+            if s.name not in want or not s.path:
+                continue
+            dst = expand(s.path)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            print(f"  .  scp {c.args.from_host}:{s.path} -> {dst}")
+            if not c.args.dry_run:
+                r = subprocess.run(["scp", "-pr", f"{c.args.from_host}:{s.path}", str(dst)])
+                if r.returncode == 0:
+                    os.chmod(dst, 0o600 if dst.is_file() else 0o700)
+    return 0 if not missing else 1
+
+
+def cmd_private(c: Ctx) -> int:
+    target = expand(c.args.private or os.environ.get("SETUP_PRIVATE") or "~/setting-private")
+    if (target / ".git").exists():
+        out("=", f"private repo present at {target}")
+        return 0
+    if subprocess.run(["gh", "auth", "status"], capture_output=True).returncode != 0:
+        out("!", "not logged in to GitHub: gh auth login --web --git-protocol https "
+                 "--scopes repo,read:org,gist,workflow && gh auth setup-git")
+        return 1
+    env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
+    cmd = ["gh", "repo", "clone", c.args.repo, str(target)]
+    print("  .  " + " ".join(cmd))
+    if c.args.dry_run:
+        return 0
+    return subprocess.run(cmd, env=env).returncode
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="setup", description=__doc__.splitlines()[0])
+    ap.add_argument("--host", help="host name for hosts/<host>.toml (default: this machine's hostname)")
+    ap.add_argument("--private", help="private overlay repo (default: $SETUP_PRIVATE or ~/setting-private)")
+    ap.add_argument("--dry-run", action="store_true", help="print what would change; change nothing")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list", help="modules and what they are for")
+    p = sub.add_parser("plan", help="what is installed, missing or drifted; human steps owed")
+    p.add_argument("modules", nargs="*")
+    p = sub.add_parser("install", help="install modules in dependency order (default: the host file's)")
+    p.add_argument("modules", nargs="*")
+    p.add_argument("--no-verify", action="store_true")
+    p = sub.add_parser("verify", help="read-only checks with evidence")
+    p.add_argument("modules", nargs="*")
+    p.add_argument("--quick", action="store_true")
+    p = sub.add_parser("status", help="link states and local edits in the repos")
+    p.add_argument("modules", nargs="*")
+    p.add_argument("-v", "--verbose", action="store_true")
+    p = sub.add_parser("adopt", help="turn live files into links to the repo")
+    p.add_argument("modules", nargs="*")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--replace", action="store_true", help="repo wins; live file kept as .setup-bak-*")
+    g.add_argument("--take-live", action="store_true", help="live wins; its content is copied into the repo")
+    p = sub.add_parser("secrets", help="which secrets this host needs; optionally copy from an old host")
+    p.add_argument("action", nargs="?", choices=["list", "pull"], default="list")
+    p.add_argument("modules", nargs="*")
+    p.add_argument("--from", dest="from_host")
+    p.add_argument("--yes")
+    p = sub.add_parser("private", help="clone the private overlay repo if it is missing")
+    p.add_argument("--repo", default="DaebangStn/setting-private")
+    args = ap.parse_args(argv)
+    try:
+        c = make_ctx(args)
+        return {"list": cmd_list, "plan": cmd_plan, "install": cmd_install, "verify": cmd_verify,
+                "status": cmd_status, "adopt": cmd_adopt, "secrets": cmd_secrets,
+                "private": cmd_private}[args.cmd](c)
+    except SetupError as e:
+        print(f"setup: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

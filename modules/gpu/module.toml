@@ -1,0 +1,8 @@
+name = "gpu"
+purpose = "NVIDIA driver (ubuntu-drivers' recommendation), CUDA toolkit (NVIDIA apt repo, latest), nvtop, nsight-systems"
+depends = ["base"]
+needs = ["sudo", "reboot"]
+
+[[link]]
+src = "files/zshrc.d/50-cuda.zsh"
+dst = "~/.zshrc.d/50-cuda.zsh"

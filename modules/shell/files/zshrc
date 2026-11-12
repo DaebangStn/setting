@@ -1,0 +1,9 @@
+# ~/.zshrc: a loader only. The configuration lives in ~/.zshrc.d/*.zsh, sourced in name order:
+#   00-49  the setting repo's shell module (antigen, PATH, aliases, toolchains, agent wrappers)
+#   90-99  private overlays and projects (a project drops its own fragment here)
+# Add a fragment instead of editing this file: ~/.zshrc is a link into the setting repo, so
+# installers that append to it (micromamba shell init, nvm, bun, kimi-code) write into the repo.
+for _zshrc_fragment in "${ZDOTDIR:-$HOME}"/.zshrc.d/*.zsh(N); do
+  source "$_zshrc_fragment"
+done
+unset _zshrc_fragment

@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Print identity of the focused herdr pane: workspace, tab, pane, agent.
+
+Agent/pane commands take a pane id or a live agent name -- never a bare kind
+label like "claude" -- so this exists to hand you the right target.
+
+usage:
+  herdr-who            identity of the focused pane
+  herdr-who -a         every pane in the session, with its id
+  herdr-who --wait     keep a popup open until Enter
+"""
+import json
+import os
+import subprocess
+import sys
+
+HERDR = os.path.expanduser("~/.local/bin/herdr")
+SESSION = os.path.expanduser("~/.config/herdr/session.json")
+
+
+def herdr(*args):
+    out = subprocess.run([HERDR, *args], capture_output=True, text=True).stdout
+    return json.loads(out) if out.strip() else {}
+
+
+def cmd_all():
+    """One line per pane: the ids that pane/agent commands accept as targets."""
+    labels = {w["workspace_id"]: w.get("label") or w["workspace_id"]
+              for w in herdr("workspace", "list").get("result", {}).get("workspaces", [])}
+    agents = {a["pane_id"]: a for a in herdr("agent", "list").get("result", {}).get("agents", [])}
+    focused_pane = herdr("pane", "current").get("result", {}).get("pane", {}).get("pane_id")
+
+    print(f"{'':2}{'PANE':10} {'WORKSPACE':14} {'TAB':10} {'AGENT':14} CWD")
+    for p in herdr("pane", "list").get("result", {}).get("panes", []):
+        a = agents.get(p["pane_id"], {})
+        agent = a.get("name") or a.get("agent") or "-"
+        if a.get("name") and a.get("agent"):
+            agent = f"{a['name']}({a['agent']})"
+        mark = "*" if p["pane_id"] == focused_pane else " "
+        print(f"{mark} {p['pane_id']:10} {labels.get(p['workspace_id'], '-'):14} "
+              f"{p['tab_id']:10} {agent:14} {p.get('foreground_cwd') or p.get('cwd') or '-'}")
+
+
+def main():
+    if "-a" in sys.argv or "--all" in sys.argv:
+        cmd_all()
+        return
+    pane = herdr("pane", "current").get("result", {}).get("pane", {})
+    if not pane:
+        sys.exit("no focused pane")
+    wid = pane.get("workspace_id")
+
+    ws = next(
+        (w for w in herdr("workspace", "list").get("result", {}).get("workspaces", [])
+         if w.get("workspace_id") == wid),
+        {},
+    )
+    agent = next(
+        (a for a in herdr("agent", "list").get("result", {}).get("agents", [])
+         if a.get("pane_id") == pane.get("pane_id")),
+        {},
+    )
+
+    identity = ""
+    try:
+        with open(SESSION) as f:
+            for w in json.load(f).get("workspaces", []):
+                if w.get("id") == wid:
+                    identity = w.get("identity_cwd") or ""
+    except (OSError, ValueError):
+        pass
+
+    rows = [
+        ("workspace", f"{ws.get('label') or '-'}   ({wid})"),
+        ("tab", pane.get("tab_id") or "-"),
+        ("pane", pane.get("pane_id") or "-"),
+        ("agent", f"{agent.get('name') or '-'}   (kind: {agent.get('agent') or 'none'})"),
+        ("cwd", pane.get("foreground_cwd") or pane.get("cwd") or "-"),
+        ("ws dir", identity or "-"),
+    ]
+    for k, v in rows:
+        print(f"{k:>10}  {v}")
+
+    if "--wait" in sys.argv:
+        try:
+            input("\n[enter] ")
+        except EOFError:
+            pass
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,33 @@
+name = "shell"
+purpose = "zsh as login shell, antigen + oh-my-zsh, ~/.zshrc as a loader of ~/.zshrc.d/*.zsh fragments"
+depends = ["base"]
+needs = ["sudo"]
+
+[[link]]
+src = "files/zshenv"
+dst = "~/.zshenv"
+
+[[link]]
+src = "files/zshrc.d/00-antigen.zsh"
+dst = "~/.zshrc.d/00-antigen.zsh"
+
+[[link]]
+src = "files/zshrc.d/10-path.zsh"
+dst = "~/.zshrc.d/10-path.zsh"
+
+[[link]]
+src = "files/zshrc.d/20-aliases.zsh"
+dst = "~/.zshrc.d/20-aliases.zsh"
+
+[[link]]
+src = "files/zshrc.d/30-toolchains.zsh"
+dst = "~/.zshrc.d/30-toolchains.zsh"
+
+[[link]]
+src = "files/zshrc.d/40-agents.zsh"
+dst = "~/.zshrc.d/40-agents.zsh"
+
+# Last: the loader goes live only after the fragments it sources are in place.
+[[link]]
+src = "files/zshrc"
+dst = "~/.zshrc"

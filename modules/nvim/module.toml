@@ -1,0 +1,9 @@
+name = "nvim"
+purpose = "Neovim (latest stable) + the LazyVim config, mouse-drag copy to the clipboard"
+depends = ["base"]
+needs = []
+
+[[link]]
+src = "files/nvim"
+dst = "~/.config/nvim"
+ignore = ["lazy-lock.json"]

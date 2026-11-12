@@ -1,0 +1,16 @@
+# Host file template. Copy to ~/setting-private/hosts/<hostname>.toml (private: it names the
+# machine and its disks) and edit. `setup` picks the file whose name is this machine's hostname.
+
+# gui = false            # force headless (servers); default: detected from the session
+
+# Modules this host gets, in any order (dependencies are added and ordered by `setup`).
+modules = [
+  "base", "shell", "terminal", "herdr", "nvim", "agents", "toolchains",
+  "latex", "input", "desktop-apps", "extras",
+  # "gpu",        # NVIDIA driver + CUDA (needs a reboot)
+  # "network",    # tailscale, ssh server, /etc/hosts, ssh config, data disks (private data)
+]
+
+# Per-module choices: [module.<name>] tables; each module's README lists its keys.
+# [module.desktop-apps]
+# apps = ["chrome", "slack", "zoom", "obsidian", "code"]

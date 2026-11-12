@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Rename the agent running in THIS pane, its tab, and its Claude session.
+
+`herdr agent rename` needs a pane id or an existing agent name -- never a bare
+kind label like "claude" -- so this resolves the caller's pane first. It is an
+executable rather than a shell function so non-interactive shells (agents
+running `zsh -c ...`) can use it too.
+
+Setting a name also
+  * relabels the tab, when this pane is the tab's only pane, and
+  * types `/rename <name>` into a Claude pane, which renames the Claude
+    session (resume picker, terminal title). Claude runs it even mid-turn, so
+    an agent can rename itself; it is skipped only while herdr sees the pane
+    blocked on a dialog, where the keystrokes would answer the dialog instead
+    (`unknown`, as in a fresh session or during a `! hrname` command, is typed).
+--clear only drops the herdr name: a tab label or Claude session name has no
+"unset" to go back to.
+
+usage:
+  hrname             show the current name
+  hrname <name>      set it   ([a-z][a-z0-9_-]{0,31}, unique among agents)
+  hrname --clear     drop it
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+HERDR = os.path.expanduser("~/.local/bin/herdr")
+
+
+def herdr(*args):
+    p = subprocess.run([HERDR, *args], capture_output=True, text=True)
+    if p.stderr.strip():
+        sys.stderr.write(p.stderr)
+    return json.loads(p.stdout) if p.stdout.strip() else {}
+
+
+def current_pane():
+    pane = herdr("pane", "current", "--current").get("result", {}).get("pane", {})
+    if not pane.get("pane_id"):
+        sys.exit("no current pane (is this running inside herdr?)")
+    return pane
+
+
+def rename_tab(tab_id, name):
+    tab = herdr("tab", "get", tab_id).get("result", {}).get("tab", {})
+    if tab.get("pane_count") != 1:
+        print(f"tab {tab_id}: {tab.get('pane_count')} panes, label left as {tab.get('label')!r}")
+        return
+    r = herdr("tab", "rename", tab_id, name)
+    if r and "error" not in r:
+        print(f"tab {tab_id}: {name}")
+
+
+def settled_status(pane_id, status):
+    """herdr reports `unknown` while it cannot classify the agent -- a fresh
+    session that has not run a turn yet, or one running a `! cmd` from its
+    prompt (where users call hrname). Give it a moment to settle; only a
+    recognised dialog (`blocked`) makes typing unsafe."""
+    for _ in range(20):
+        if status != "unknown":
+            return status
+        time.sleep(0.1)
+        status = herdr("pane", "get", pane_id).get("result", {}).get("pane", {}).get("agent_status")
+    return status
+
+
+def rename_claude_session(pane, name):
+    pane_id = pane["pane_id"]
+    status = settled_status(pane_id, pane.get("agent_status"))
+    if status == "blocked":
+        print(f"claude session: not renamed, pane is at a dialog (run /rename {name} there)")
+        return
+    herdr("pane", "send-text", pane_id, f"/rename {name}")
+    herdr("pane", "send-keys", pane_id, "enter")
+    # Claude retitles the terminal with the session name once /rename runs.
+    for _ in range(30):
+        p = herdr("pane", "get", pane_id).get("result", {}).get("pane", {})
+        if p.get("terminal_title_stripped") == name:
+            print(f"claude session: {name}")
+            return
+        time.sleep(0.1)
+    print(f"claude session: /rename {name} typed; it runs once the pane takes input (after a `!` command or the turn)")
+
+
+def main():
+    arg = sys.argv[1] if len(sys.argv) > 1 else None
+    pane = current_pane()
+    pane_id = pane["pane_id"]
+
+    if arg is None:
+        a = herdr("agent", "get", pane_id).get("result", {}).get("agent", {})
+        if not a:
+            sys.exit("no agent in this pane")
+        tab = herdr("tab", "get", pane["tab_id"]).get("result", {}).get("tab", {})
+        print(f"{a.get('name') or '(unnamed)'} - {a.get('agent')}  (tab: {tab.get('label')})")
+        return
+
+    r = herdr("agent", "rename", pane_id, arg)
+    if not r or "error" in r:
+        sys.exit(1)  # herdr already reported the reason on stderr
+    name = r["result"]["agent"].get("name")
+    print(name or "cleared")
+    if not name:
+        return
+
+    rename_tab(pane["tab_id"], name)
+    if pane.get("agent") == "claude":
+        rename_claude_session(pane, name)
+
+
+if __name__ == "__main__":
+    main()

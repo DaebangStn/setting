@@ -1,0 +1,4 @@
+name = "input"
+purpose = "Korean input: fcitx5 + fcitx5-hangul as the input method, its profile and hotkeys, CJK fonts"
+depends = ["base"]
+needs = ["sudo", "gui"]

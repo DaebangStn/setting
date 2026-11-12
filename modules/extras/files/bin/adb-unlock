@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# adb-unlock — USB로 물린 안드로이드 기기를 깨우고 잠금화면을 걷어낸다.
+#
+# PIN은 입력하지 않는다. Samsung One UI 키가드는 주입된 키 이벤트를
+# PIN 버퍼로 받지 않기 때문에(키는 Bouncer 뷰까지 도달하지만 무시됨),
+# 실제 해제는 Extend Unlock("잠금 해제 유지")의 신뢰하는 기기에 의존한다.
+# 이 PC가 블루투스로 붙어 있으면 스와이프만으로 풀린다.
+#
+# 사용:  adb-unlock [-s SERIAL]
+set -euo pipefail
+
+SERIAL=""
+[[ "${1:-}" == "-s" ]] && { SERIAL="$2"; shift 2; }
+ADB=(adb); [[ -n "$SERIAL" ]] && ADB=(adb -s "$SERIAL")
+
+die() { echo "adb-unlock: $*" >&2; exit 1; }
+
+state=$("${ADB[@]}" get-state 2>/dev/null || true)
+[[ "$state" == "device" ]] || die "기기가 device 상태가 아님 (현재: ${state:-없음})"
+
+locked() { "${ADB[@]}" shell dumpsys trust 2>/dev/null | grep -q 'deviceLocked=1'; }
+
+read -r W H < <("${ADB[@]}" shell wm size | sed 's/.*: //' | tr 'x' ' ')
+
+# 깨우기 + 스와이프를 기기 위에서 한 번에 실행한다.
+# adb shell 왕복마다 0.3~0.5초가 들어 그 사이 Bouncer가 타임아웃되므로
+# 단계를 나눠 호출하면 안 된다.
+"${ADB[@]}" shell "input keyevent KEYCODE_WAKEUP; sleep 0.8; input swipe $((W/2)) $((H*82/100)) $((W/2)) $((H*30/100)) 200"
+sleep 1.5
+
+if locked; then
+  echo "아직 잠김. Extend Unlock이 신뢰 상태가 아닙니다. 확인할 것:" >&2
+  "${ADB[@]}" shell dumpsys trust 2>/dev/null | grep -E 'User .*current' >&2
+  echo "  - 블루투스가 이 PC에 연결돼 있는지 (bluetoothctl info <MAC>)" >&2
+  echo "  - 재부팅 직후라면 Extend Unlock이 안 먹습니다. PIN을 한 번 직접 입력하세요." >&2
+  exit 1
+fi
+echo "잠금 해제됨."
+
+# 충전 중일 때만 화면 유지가 발동한다. 충전 안 되는 포트면 아무 효과 없음.
+"${ADB[@]}" shell settings put global stay_on_while_plugged_in 3
+if "${ADB[@]}" shell dumpsys power 2>/dev/null | grep -q 'mStayOn=true'; then
+  echo "화면 유지 활성 (mStayOn=true)."
+else
+  echo "경고: stay_on 설정은 했으나 mStayOn=false — 충전이 안 되는 포트입니다." >&2
+  "${ADB[@]}" shell dumpsys battery 2>/dev/null | grep -iE '^  USB powered|^  status' >&2
+fi

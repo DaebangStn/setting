@@ -1,0 +1,8 @@
+name = "base"
+purpose = "apt essentials, passwordless sudo for this user, timezone, ~/.gitconfig"
+depends = []
+needs = ["sudo"]
+
+[[link]]
+src = "files/gitconfig"          # the private overlay's copy adds [user] name/email
+dst = "~/.gitconfig"

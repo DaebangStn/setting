@@ -1,0 +1,21 @@
+name = "extras"
+purpose = "the rest of the desktop: VS Code settings + extensions, curated GNOME dconf settings, small ~/.local/bin tools (kimi-code, kiro-cli, github-mcp-server, ccswap, ...)"
+depends = ["base"]
+needs = []
+
+# Linked whatever the host's items: harmless where the tool is absent.
+[[link]]
+src = "files/vscode/settings.json"
+dst = "~/.config/Code/User/settings.json"
+
+[[link]]
+src = "files/vscode/keybindings.json"
+dst = "~/.config/Code/User/keybindings.json"
+
+[[link]]
+src = "files/bin/adb-unlock"
+dst = "~/.local/bin/adb-unlock"
+
+[[link]]
+src = "files/bin/claude-cred-switch"
+dst = "~/.local/bin/claude-cred-switch"

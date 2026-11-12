@@ -1,0 +1,9 @@
+name = "network"
+purpose = "tailscale, SSH server + fail2ban, sshfs; host name, /etc/hosts, data disks and ssh config from the private overlay"
+depends = ["base"]
+needs = ["sudo", "login:tailscale"]
+
+[[secret]]
+name = "tailscale login"
+check = "tailscale status"
+how = "sudo tailscale up   (approve the machine in the browser)"

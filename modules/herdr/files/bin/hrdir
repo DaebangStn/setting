@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Per-workspace spawn directory for herdr.
+
+herdr's [terminal] new_cwd is a single global setting, so this keeps a
+per-workspace map in ~/.config/herdr/ws-cwd.json (keyed by workspace id, with
+the label recorded for readability). Resolution order for a workspace:
+
+    ws-cwd.json override  ->  the workspace's identity_cwd  ->  $HOME
+
+usage:
+  hrdir                     the focused workspace's dir + where it came from
+  hrdir <path>              set it for this workspace (`.` and `..` work)
+  hrdir -l                  every workspace's dir
+  hrdir -u                  drop the override (back to identity_cwd)
+  hrdir -g <value>          global [terminal] new_cwd: follow|home|current|path
+  hrdir tab|right|down      spawn there (bound to prefix c / % / ")
+"""
+import json
+import os
+import subprocess
+import sys
+
+HERDR = os.path.expanduser("~/.local/bin/herdr")
+SESSION = os.path.expanduser("~/.config/herdr/session.json")
+OVERRIDES = os.path.expanduser("~/.config/herdr/ws-cwd.json")
+CONFIG = os.path.expanduser("~/.config/herdr/config.toml")
+
+
+def herdr(*args):
+    out = subprocess.run([HERDR, *args], capture_output=True, text=True).stdout
+    return json.loads(out) if out.strip() else {}
+
+
+def workspaces():
+    return herdr("workspace", "list").get("result", {}).get("workspaces", [])
+
+
+def focused():
+    for w in workspaces():
+        if w.get("focused"):
+            return w
+    sys.exit("no focused workspace")
+
+
+def load(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def identity_cwd(wid):
+    for w in load(SESSION, {}).get("workspaces", []):
+        if w.get("id") == wid:
+            return w.get("identity_cwd")
+    return None
+
+
+def resolve(ws):
+    """Return (dir, source) for a workspace."""
+    wid = ws.get("workspace_id")
+    ov = load(OVERRIDES, {}).get(wid)
+    if ov:
+        d = os.path.expanduser(ov["dir"] if isinstance(ov, dict) else ov)
+        return d, "override"
+    d = identity_cwd(wid)
+    if d:
+        return d, "identity_cwd"
+    return os.path.expanduser("~"), "fallback"
+
+
+def label(ws):
+    return ws.get("label") or ws.get("workspace_id")
+
+
+def cmd_show():
+    ws = focused()
+    d, src = resolve(ws)
+    print(f"{label(ws)} ({ws['workspace_id']}): {d}  [{src}]")
+
+
+def cmd_list():
+    for ws in workspaces():
+        d, src = resolve(ws)
+        mark = "*" if ws.get("focused") else " "
+        print(f"{mark} {label(ws):<16} {d}  [{src}]")
+
+
+def cmd_set(path):
+    d = os.path.abspath(os.path.expanduser(path))
+    if not os.path.isdir(d):
+        sys.exit(f"not a directory: {d}")
+    ws = focused()
+    ov = load(OVERRIDES, {})
+    ov[ws["workspace_id"]] = {"label": label(ws), "dir": d}
+    with open(OVERRIDES, "w") as f:
+        json.dump(ov, f, indent=2, sort_keys=True)
+        f.write("\n")
+    print(f"{label(ws)}: {d}")
+
+
+def cmd_unset():
+    ws = focused()
+    ov = load(OVERRIDES, {})
+    if ov.pop(ws["workspace_id"], None) is None:
+        print(f"{label(ws)}: no override")
+    else:
+        with open(OVERRIDES, "w") as f:
+            json.dump(ov, f, indent=2, sort_keys=True)
+            f.write("\n")
+    d, src = resolve(ws)
+    print(f"{label(ws)}: {d}  [{src}]")
+
+
+def cmd_global(val):
+    """Rewrite [terminal] new_cwd and reload -- the one setting herdr itself has.
+
+    It applies to every workspace, including the fresh one herdr creates when a
+    workspace's last pane exits (that path cannot consult the per-workspace map).
+    """
+    import re
+
+    if val not in ("follow", "home", "current"):
+        val = os.path.abspath(os.path.expanduser(val))
+        if not os.path.isdir(val):
+            sys.exit(f"not a directory: {val}")
+    try:
+        t = open(CONFIG).read()
+    except OSError:
+        t = ""
+    line = f'new_cwd = "{val}"'
+    if re.search(r"(?m)^\s*#?\s*new_cwd\s*=", t):
+        t = re.sub(r"(?m)^\s*#?\s*new_cwd\s*=.*$", line, t, count=1)
+    elif re.search(r"(?m)^\[terminal\]", t):
+        t = re.sub(r"(?m)^\[terminal\]", "[terminal]\n" + line, t, count=1)
+    else:
+        t = t.rstrip("\n") + f"\n\n[terminal]\n{line}\n"
+    with open(CONFIG, "w") as f:
+        f.write(t)
+    herdr("server", "reload-config")
+    print(f"global new_cwd = {val}")
+
+
+def cmd_spawn(what):
+    ws = focused()
+    d, _ = resolve(ws)
+    if not os.path.isdir(d):
+        sys.exit(f"not a directory: {d}")
+    if what == "tab":
+        # No --label: creating over the CLI skips the name prompt anyway, and
+        # herdr's generated label is the tab number.
+        herdr("tab", "create", "--cwd", d, "--focus")
+    else:
+        herdr("pane", "split", "--direction", what, "--cwd", d, "--focus")
+
+
+def main():
+    argv = sys.argv[1:]
+    what = argv[0] if argv else "show"
+    if what in ("show", "-s"):
+        cmd_show()
+    elif what in ("list", "-l"):
+        cmd_list()
+    elif what in ("unset", "-u"):
+        cmd_unset()
+    elif what in ("global", "-g"):
+        if len(argv) < 2:
+            sys.exit("usage: hrdir -g follow|home|current|<path>")
+        cmd_global(argv[1])
+    elif what in ("tab", "right", "down"):
+        cmd_spawn(what)
+    elif what in ("-h", "--help"):
+        print(__doc__.strip())
+    elif what == "set":
+        if len(argv) < 2:
+            sys.exit("usage: hrdir set <path>")
+        cmd_set(argv[1])
+    else:
+        cmd_set(what)  # bare path: `hrdir ~/das`, `hrdir .`
+
+
+if __name__ == "__main__":
+    main()

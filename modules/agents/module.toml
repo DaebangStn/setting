@@ -1,0 +1,25 @@
+name = "agents"
+purpose = "Claude Code + Codex (latest), their skills, Claude plugins; shared rules and settings come from the private overlay"
+# toolchains: Codex is an npm package (node via nvm); hwpforge's CLI is built with cargo.
+depends = ["toolchains"]
+needs = ["login:claude", "login:codex"]
+
+[[link]]
+src = "files/claude/skills/interactive-shells"
+dst = "~/.claude/skills/interactive-shells"
+
+[[link]]
+src = "files/claude/skills/hwpforge"
+dst = "~/.claude/skills/hwpforge"
+
+[[secret]]
+name = "Claude Code login"
+check = "test -s ~/.claude/.credentials.json"
+how = "run `claude`, then /login in it (browser sign-in)"
+path = "~/.claude/.credentials.json"
+
+[[secret]]
+name = "Codex login"
+check = "test -s ~/.codex/auth.json"
+how = "codex login   (browser sign-in; codex login --device-auth on a headless box)"
+path = "~/.codex/auth.json"

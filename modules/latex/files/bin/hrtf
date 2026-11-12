@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Turn TFormula on/off for the agent in this pane, keeping the conversation.
+
+TFormula is a PTY proxy: `renderMath` is fixed at startup from `--no-math`
+(cli.js:339) and there is no runtime toggle. So this restarts the agent in place
+and resumes the same conversation id, with or without the wrapper.
+
+The swap runs detached, so it survives the agent it is about to quit -- an agent
+can therefore toggle itself.
+
+usage:
+  hrtf            toggle
+  hrtf on|off     force a direction
+  hrtf status     report only
+  hrtf --pane ID  act on another pane (default: this one)
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+HERDR = os.path.expanduser("~/.local/bin/herdr")
+HRMATH = os.path.expanduser("~/.local/bin/hrmath")
+QUIT = {"claude": "/exit", "codex": "/quit"}
+
+
+def herdr(*args):
+    p = subprocess.run([HERDR, *args], capture_output=True, text=True)
+    return json.loads(p.stdout) if p.stdout.strip() else {}
+
+
+def pane_id(explicit=None):
+    if explicit:
+        return explicit
+    for args in (("pane", "current", "--current"), ("pane", "current")):
+        pane = herdr(*args).get("result", {}).get("pane", {})
+        if pane.get("pane_id"):
+            return pane["pane_id"]
+    sys.exit("no current pane (is this running inside herdr?)")
+
+
+def foreground_argv(pane):
+    info = herdr("pane", "process-info", "--pane", pane).get("result", {})
+    procs = info.get("process_info", {}).get("foreground_processes", [])
+    return procs[0].get("argv") or [] if procs else []
+
+
+def agent_info(pane):
+    a = herdr("agent", "get", pane).get("result", {}).get("agent")
+    if not a:
+        sys.exit(f"no agent detected in {pane}; nothing to toggle")
+    return a
+
+
+def split_state(argv, kind):
+    """Return (wrapped, agent_args) from the pane's foreground argv.
+
+    Unwrapped panes are not always `<kind> <args...>`: an npm shim shows up as
+    `node /path/bin/codex resume <id>`, so anything before the token that *is*
+    the agent must be dropped -- otherwise the launcher path gets passed back as
+    a user argument (codex reads a stray positional as the initial prompt).
+    """
+    wrapped = any("tformula" in part for part in argv)
+    if not wrapped:
+        for i, a in enumerate(argv):
+            if os.path.basename(a) == kind:
+                return False, argv[i + 1:]
+        return False, argv[1:]
+    # wrapped: <kind> <cli.js> [tformula flags...] <kind> [agent args...]
+    for i in range(1, len(argv)):
+        if argv[i] == kind:
+            return True, argv[i + 1:]
+    return True, []
+
+
+def session_from_args(args, kind):
+    """herdr does not always re-report agent_session after a resume (seen with
+    codex), but the id we just launched with is still sitting in argv."""
+    flag = "--resume" if kind == "claude" else "resume"
+    for i, a in enumerate(args):
+        if a == flag and i + 1 < len(args):
+            return args[i + 1]
+    return None
+
+
+def strip_resume(args, kind):
+    out, skip = [], 0
+    for i, a in enumerate(args):
+        if skip:
+            skip -= 1
+            continue
+        if kind == "claude" and a in ("--resume", "-r"):
+            skip = 1
+            continue
+        if kind == "codex" and a == "resume":
+            # `codex resume [id]`
+            if i + 1 < len(args) and not args[i + 1].startswith("-"):
+                skip = 1
+            continue
+        if a == "--last":
+            continue
+        # A launcher path for this same agent is never a user argument: it is
+        # debris from an earlier bad parse, and codex would read it as a prompt.
+        if os.path.basename(a) == kind and os.path.exists(a):
+            continue
+        out.append(a)
+    return out
+
+
+def session_saved(kind, session):
+    """Claude/Codex only write the transcript once the conversation has content;
+    resuming an empty one dies with "No conversation found"."""
+    import glob
+    if kind == "claude":
+        pat = os.path.expanduser(f"~/.claude/projects/*/{session}.jsonl")
+    else:
+        pat = os.path.expanduser(f"~/.codex/sessions/**/*{session}*.jsonl")
+    return bool(glob.glob(pat, recursive=True))
+
+
+def build_command(kind, session, args, wrap):
+    if kind == "claude":
+        launch = ["claude", "--resume", session, *args]
+    else:
+        launch = ["codex", "resume", session, *args]
+    if wrap:
+        launch = [HRMATH, *launch]
+    else:
+        launch = ["command", *launch]      # bypass the auto-wrapping zsh function
+    return launch
+
+
+def notify(title, body):
+    herdr("notification", "show", title, "--body", body, "--sound", "request")
+
+
+def shell_ready(pane, kind):
+    """True once the pane is back at a shell, not still inside the agent."""
+    procs = (herdr("pane", "process-info", "--pane", pane)
+             .get("result", {}).get("process_info", {})
+             .get("foreground_processes", []))
+    if not procs:
+        return False
+    argv0 = os.path.basename((procs[0].get("argv") or [""])[0])
+    return argv0 != kind and argv0 in ("zsh", "bash", "sh", "fish", "dash")
+
+
+def swap(pane, kind, name, argv_cmd):
+    """Detached: quit the agent, wait, relaunch, restore the herdr agent name."""
+    import atexit
+    import shlex
+
+    lock = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"),
+                        f"hrtf-{pane.replace(':', '_')}.lock")
+    atexit.register(lambda: os.rmdir(lock) if os.path.isdir(lock) else None)
+
+    # An unsent draft in the composer would swallow the quit command -- and then
+    # the relaunch would be typed into the agent as a prompt. Clear it first.
+    herdr("pane", "send-keys", pane, "ctrl+u")
+    time.sleep(0.4)
+    herdr("pane", "send-text", pane, QUIT.get(kind, "/quit"))
+    time.sleep(0.4)
+    herdr("pane", "send-keys", pane, "enter")
+
+    for _ in range(40):
+        time.sleep(0.5)
+        if not herdr("agent", "get", pane).get("result"):
+            break
+    else:
+        notify("hrtf aborted", f"{pane}: {kind} did not quit; pane left as it was")
+        return
+
+    for _ in range(20):                      # never type into a non-shell
+        time.sleep(0.5)
+        if shell_ready(pane, kind):
+            break
+    else:
+        notify("hrtf aborted", f"{pane}: no shell prompt after quitting {kind}")
+        return
+
+    command = shlex.join(argv_cmd)
+    herdr("pane", "send-text", pane, command)
+    time.sleep(0.5)
+    herdr("pane", "send-keys", pane, "enter")
+
+    for _ in range(60):
+        time.sleep(1)
+        if herdr("agent", "get", pane).get("result"):
+            if name:
+                herdr("agent", "rename", pane, name)
+            return
+    # Resume failed (bad id, quota, crash): do not strand the pane on a bare
+    # shell -- start the agent fresh so the user still has something to use.
+    # Drop the resume flag AND the id that follows it. (Dropping argv_cmd[-1]
+    # would be wrong: for claude the user's own args come after the id.)
+    fallback, skip = [], False
+    for token in argv_cmd:
+        if skip:
+            skip = False
+            continue
+        if token in ("--resume", "resume"):
+            skip = True
+            continue
+        fallback.append(token)
+    herdr("pane", "send-text", pane, shlex.join(fallback))
+    time.sleep(0.5)
+    herdr("pane", "send-keys", pane, "enter")
+    notify("hrtf: resume failed", f"{pane}: started a fresh {kind} instead")
+
+
+def main():
+    argv = sys.argv[1:]
+    pane = None
+    if "--pane" in argv:
+        i = argv.index("--pane")
+        pane = argv[i + 1]
+        del argv[i:i + 2]
+    action = argv[0] if argv else "toggle"
+    if action == "--worker":                      # internal: the detached half
+        swap(argv[1], argv[2], argv[3] or "", argv[4:])
+        return
+
+    pane = pane_id(pane)
+    a = agent_info(pane)
+    kind = a.get("agent")
+    session = ((a.get("agent_session") or {}).get("value"))
+    wrapped, args = split_state(foreground_argv(pane), kind)
+    session = session or session_from_args(args, kind)
+
+    if action == "status" or action in ("-h", "--help"):
+        print(f"{pane}: {kind} · tformula {'ON' if wrapped else 'OFF'}"
+              f" · session {session or '-'}")
+        if action != "status":
+            print(__doc__.strip())
+        return
+
+    want = {"on": True, "off": False}.get(action, not wrapped)
+    if want == wrapped:
+        print(f"tformula already {'ON' if wrapped else 'OFF'} in {pane}")
+        return
+    if kind not in QUIT:
+        sys.exit(f"unsupported agent kind for restart: {kind}")
+    if not session:
+        sys.exit("herdr has no session id for this agent; cannot resume it")
+    if a.get("agent_status") == "working" and "--force" not in argv:
+        sys.exit(f"{kind} in {pane} is working; finish or interrupt it first "
+                 f"(or pass --force to restart anyway)")
+    if not session_saved(kind, session):
+        sys.exit(f"{kind} has not written this conversation to disk yet "
+                 f"(send at least one message first); refusing to restart")
+
+    # One swap per pane at a time; two workers would fight over the keyboard.
+    lock = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"),
+                        f"hrtf-{pane.replace(':', '_')}.lock")
+    try:
+        os.mkdir(lock)
+    except FileExistsError:
+        if time.time() - os.path.getmtime(lock) < 300:
+            sys.exit(f"a swap is already running for {pane}")
+        os.utime(lock)
+
+    cmd = build_command(kind, session, strip_resume(args, kind), want)
+    print(f"{pane}: tformula {'OFF -> ON' if want else 'ON -> OFF'}; "
+          f"resuming {kind} session {session[:8]}")
+    subprocess.Popen(
+        ["setsid", sys.executable, os.path.abspath(__file__), "--worker",
+         pane, kind, a.get("name") or "", *cmd],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+if __name__ == "__main__":
+    main()

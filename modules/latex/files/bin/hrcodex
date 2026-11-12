@@ -1,0 +1,16 @@
+#!/bin/sh
+# Launch codex under TFormula so LaTeX renders as Kitty-graphics images.
+#
+# herdr identifies a pane's agent by the foreground process's argv[0], and
+# TFormula runs the agent inside its own inner pty -- so hrmath launches it with
+# `exec -a codex`. That keeps the sidebar entry, hrname, idle/working/blocked
+# state and `herdr agent prompt/wait/read` working (all verified). The zsh
+# `codex` function wraps by default too; `HRMATH_AGENTS=0` or `command codex`
+# opts out, and `hrtf` switches a running session either way.
+
+# tformula refuses to nest; inside an existing proxy just run the agent.
+if [ "${TFORMULA_ACTIVE:-}" = "1" ]; then
+  exec codex --no-daemon "$@"
+fi
+
+exec hrmath codex "$@"

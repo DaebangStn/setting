@@ -1,0 +1,22 @@
+# Ghostty — chosen for the Kitty graphics protocol, so LaTeX renders as images
+# inside herdr (see `hr`, hrmath). herdr needs experimental.kitty_graphics=true.
+
+font-size = 11
+window-padding-x = 4
+window-padding-y = 2
+
+# Quake-style drop-down, replacing Guake's role.
+quick-terminal-position = top
+quick-terminal-size = 60%
+# NOTE: `global:` needs the XDG GlobalShortcuts portal (GNOME 48+/KDE 5.27+).
+# This box is GNOME 46 on X11, so bind it as a normal in-app key for now.
+keybind = global:f4=toggle_quick_terminal
+
+# Palette: the Ghostty default (Tomorrow Night) reads muddy here.
+# `ghostty +list-themes` previews all 463; `ctrl+shift+,` reloads without restart.
+theme = 12-bit Rainbow
+# 12-bit Rainbow's blue (#3060b0) is darker than Ghostty's default and turns
+# unreadable once an app colors text with ANSI blue. Overrides win over `theme`
+# because they come after it.
+palette = 4=#6a9fe0
+palette = 12=#8ab8f0

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Cheat sheet for the herdr helpers. Single source of truth -- other docs point
+# here rather than repeating the list, so it cannot go stale in two places.
+cat <<'EOF'
+hr* — herdr helpers (~/.local/bin, usable from any shell, agents included)
+
+  hrwho              this pane's ids: workspace / tab / pane / agent
+  hrwho -a           every pane in the session, with its wA:p1-style id
+
+  hrname             this pane's agent name
+  hrname <name>      rename it  ([a-z][a-z0-9_-]{0,31}, unique among agents);
+                     also relabels a single-pane tab and /renames a Claude session
+  hrname --clear     drop the name (tab label and Claude session name stay)
+
+  hrdir              this workspace's spawn dir, and where it came from
+  hrdir <path>       set it for this workspace only ( . and .. work)
+  hrdir -l           every workspace's dir
+  hrdir -u           drop the override, back to the workspace's identity_cwd
+  hrdir -g <value>   global herdr setting: follow | home | current | <path>
+
+  hrdrop             toggle the Ghostty drop-down (bound to F4 in GNOME)
+
+  hrskill            re-store the herdr agent skill from `herdr --skill` and
+                     relink every agent's skill dir to that one file
+  hrskill --check    report skill drift without writing (run after herdr update)
+
+  hrtf               toggle TFormula for THIS pane's agent, keeping the
+  hrtf on|off        conversation (quits and resumes the same session id)
+  hrtf status        report which side this pane is on
+
+  hrmath <agent>     run an agent under TFormula so LaTeX renders as images
+                     (hrmath codex | hrmath claude | hrmath --read notes.md)
+                     needs a Kitty-graphics OUTER terminal: Ghostty/kitty/WezTerm
+
+herdr keys (prefix = ctrl+b, tmux-compatible)
+
+  prefix c / % / "        new tab / split right / split down  — at the WORKSPACE dir
+  prefix alt+c / v / -    same three, but at the PANE's current cwd
+  prefix q                identity popup (hrwho)
+  prefix arrows           focus pane        prefix o / ;    next / last pane
+  prefix x / z            close / zoom      prefix { }      swap panes
+  prefix ,                rename tab        F2              rename workspace
+  prefix d                detach            prefix &        close tab
+
+Notes
+  * Agent/pane commands take a pane id or a live agent name — never a bare kind
+    label like "claude". `hrwho` prints the right target.
+  * Config: ~/.config/herdr/config.toml (validate: herdr config check,
+    apply live: herdr server reload-config — no restart needed).
+  * Per-workspace dirs: ~/.config/herdr/ws-cwd.json
+  * Closing a workspace's last pane discards it and spawns a fresh workspace
+    from the global new_cwd; the per-workspace dir cannot apply there.
+EOF

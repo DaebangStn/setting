@@ -1,0 +1,130 @@
+onboarding = false
+# herdr configuration
+# Keybindings aligned with tmux defaults (prefix = ctrl+b).
+
+[keys]
+# prefix = "ctrl+b"   # same as tmux default
+
+# --- Panes -------------------------------------------------------------
+# The tmux split keys are unbound here on purpose: the [[keys.command]] blocks
+# at the bottom take them over so splits land in the *workspace's* directory
+# (herdr-wsdir) instead of the pane's cwd. A built-in action always wins over a
+# keys.command on the same key, so it has to be released here.
+# tmux: prefix %  -> split-window -h  (panes side by side)
+split_vertical = ""
+# tmux: prefix "  -> split-window -v  (panes stacked)
+split_horizontal = ""
+
+# tmux: prefix <arrow> -> select-pane
+focus_pane_left = "prefix+left"
+focus_pane_down = "prefix+down"
+focus_pane_up = "prefix+up"
+focus_pane_right = "prefix+right"
+
+# tmux: prefix o -> next pane, prefix ; -> last pane
+cycle_pane_next = "prefix+o"
+cycle_pane_previous = "prefix+shift+tab"   # no tmux default; kept from herdr
+last_pane = "prefix+;"
+
+# tmux: prefix { / } -> swap-pane -U / -D
+swap_pane_left = "prefix+{"
+swap_pane_right = "prefix+}"
+
+# tmux defaults already matched by herdr:
+close_pane = "prefix+x"   # tmux: kill-pane
+zoom = "prefix+z"         # tmux: resize-pane -Z
+
+# tmux: prefix [ -> copy-mode
+copy_mode = "prefix+["
+
+# --- Rename ------------------------------------------------------------
+# tmux: prefix , -> rename-window   (herdr tab == tmux window)
+rename_tab = "prefix+,"
+# tmux: prefix $ -> rename-session  (herdr workspace == tmux session)
+# Direct shortcut instead of the prefixed tmux key, by request.
+# ctrl+shift+r is unusable under VTE terminals (Guake): Shift is dropped and it
+# arrives as ctrl+r, which falls through to the shell's reverse-i-search.
+# ctrl+alt+r did not reach herdr either, so use a function key: VTE sends those
+# as unambiguous escape sequences and Guake leaves plain F2 unbound.
+rename_workspace = "f2"
+# tmux has no default pane-rename binding; herdr's default is kept.
+rename_pane = "prefix+shift+p"
+
+# --- Tabs / session ----------------------------------------------------
+new_tab = ""              # tmux: prefix c -- taken over below (workspace dir)
+previous_tab = "prefix+p" # tmux: previous-window
+next_tab = "prefix+n"     # tmux: next-window
+switch_tab = "prefix+1..9"
+close_tab = "prefix+&"    # tmux: kill-window
+detach = "prefix+d"       # tmux: detach-client (frees prefix+q, which in tmux shows pane numbers)
+
+# Moved off prefix+o so it can be tmux's next-pane.
+open_notification_target = "prefix+shift+o"
+
+[terminal]
+new_cwd = "follow"
+
+# The tmux keys spawn at the focused workspace's directory (`herdr-cwd`).
+# Commands run through /bin/sh, so $HOME expands (herdr's own docs use ${SHELL:-sh} the same way).
+[[keys.command]]
+key = "prefix+c"
+type = "shell"
+command = "$HOME/.local/bin/hrdir tab"
+
+[[keys.command]]
+key = "prefix+%"
+type = "shell"
+command = "$HOME/.local/bin/hrdir right"
+
+[[keys.command]]
+key = 'prefix+"'
+type = "shell"
+command = "$HOME/.local/bin/hrdir down"
+
+# The alt variants keep herdr's native behavior: inherit the pane's own cwd.
+[[keys.command]]
+key = "prefix+alt+c"
+type = "shell"
+command = "$HOME/.local/bin/herdr tab create --focus"
+
+[[keys.command]]
+key = "prefix+alt+v"
+type = "shell"
+command = "$HOME/.local/bin/herdr pane split --direction right --focus"
+
+[[keys.command]]
+key = "prefix+alt+minus"
+type = "shell"
+command = "$HOME/.local/bin/herdr pane split --direction down --focus"
+
+# prefix q: identify the focused pane (tmux binds q to display-panes).
+# Prints workspace/tab/pane ids plus the agent name -- the targets the CLI wants.
+[[keys.command]]
+key = "prefix+q"
+type = "popup"
+command = "$HOME/.local/bin/hrwho --wait"
+width = "60%"
+height = "40%"
+
+[ui]
+# Draw Herdr's own cursor instead of the outer terminal's native cursor.
+# Default "auto" only draws on Windows/WSL and uses the native cursor on Linux,
+# so a pane app requesting a blinking cursor via DECSCUSR (Claude Code does)
+# blinks in the outer terminal. "drawn" renders it as cell content: no blink.
+host_cursor = "drawn"
+
+agent_panel_sort = "spaces"
+# Background notification popups. off = no pop-up notifications at all (no desktop / OS
+# notifications); agent states stay in the sidebar.
+[ui.toast]
+delivery = "off"
+
+[ui.sound]
+enabled = true
+
+# Render Kitty-graphics images (e.g. TFormula's LaTeX overlays) to the attached
+# client. Verified: herdr decodes the pane's image and re-emits it as ESC_G.
+# Needs a Kitty-graphics outer terminal (Ghostty/kitty) to actually show up;
+# VTE terminals like Guake silently ignore the APC sequences.
+[experimental]
+kitty_graphics = false

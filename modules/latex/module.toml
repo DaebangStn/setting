@@ -1,0 +1,25 @@
+name = "latex"
+purpose = "TeX Live (xelatex, CJK, latexmk, biber) + TFormula: agents' LaTeX as Kitty-graphics images in herdr"
+# toolchains: node + npm (nvm) build TFormula. herdr: hrmath/hrtf drive herdr panes.
+depends = ["toolchains", "herdr"]
+needs = ["sudo"]
+
+[[link]]
+src = "files/bin/hrmath"
+dst = "~/.local/bin/hrmath"
+
+[[link]]
+src = "files/bin/hrclaude"
+dst = "~/.local/bin/hrclaude"
+
+[[link]]
+src = "files/bin/hrcodex"
+dst = "~/.local/bin/hrcodex"
+
+[[link]]
+src = "files/bin/hrtf"
+dst = "~/.local/bin/hrtf"
+
+[[link]]
+src = "files/bin/kittyprobe.py"
+dst = "~/.local/bin/kittyprobe.py"

@@ -1,0 +1,64 @@
+#!/bin/sh
+# Keep the herdr agent skill in one place. The binary ships it (`herdr --skill`);
+# this stores it once and points every agent's skill dir at that one file, so
+# `herdr update` can never leave a stale copy behind in ~/.claude, ~/.codex or ~/.kimi-code.
+set -eu
+
+CANON="${HERDR_SKILL_PATH:-$HOME/.local/share/herdr/SKILL.md}"
+# agent skill dirs: linked only when the agent's skills/ parent already exists
+TARGETS="$HOME/.claude/skills/herdr $HOME/.codex/skills/herdr $HOME/.kimi-code/skills/herdr"
+
+check=0
+case "${1:-}" in
+  -c|--check) check=1 ;;
+  -h|--help)
+    cat <<'EOF'
+hrskill            refresh ~/.local/share/herdr/SKILL.md from `herdr --skill`
+                   and relink every installed agent's skill dir to it
+hrskill --check    report drift without writing (exit 1 if out of sync)
+
+Run it after `herdr update`. Env: HERDR_SKILL_PATH overrides the stored path.
+EOF
+    exit 0 ;;
+  "") ;;
+  *) echo "hrskill: unknown argument '$1' (try --help)" >&2; exit 2 ;;
+esac
+
+command -v herdr >/dev/null 2>&1 || { echo "hrskill: herdr not in PATH" >&2; exit 1; }
+ver=$(herdr --version 2>/dev/null || echo unknown)
+
+if [ "$check" = 1 ]; then
+  rc=0
+  if [ -f "$CANON" ] && herdr --skill | cmp -s - "$CANON"; then
+    echo "skill: current ($ver) $CANON"
+  else
+    echo "skill: STALE vs $ver — run hrskill"; rc=1
+  fi
+  for d in $TARGETS; do
+    [ -d "$(dirname "$d")" ] || continue
+    if [ "$(readlink "$d/SKILL.md" 2>/dev/null)" = "$CANON" ]; then
+      echo "  linked: $d/SKILL.md"
+    else
+      echo "  NOT LINKED: $d/SKILL.md — run hrskill"; rc=1
+    fi
+  done
+  exit $rc
+fi
+
+mkdir -p "$(dirname "$CANON")"
+herdr --skill > "$CANON.new"
+[ -s "$CANON.new" ] || { rm -f "$CANON.new"; echo "hrskill: herdr --skill produced nothing" >&2; exit 1; }
+if [ -f "$CANON" ] && cmp -s "$CANON.new" "$CANON"; then
+  rm -f "$CANON.new"; echo "skill: already current ($ver)"
+else
+  mv "$CANON.new" "$CANON"; echo "skill: updated to $ver — $CANON"
+fi
+
+for d in $TARGETS; do
+  [ -d "$(dirname "$d")" ] || continue
+  mkdir -p "$d"
+  [ "$(readlink "$d/SKILL.md" 2>/dev/null)" = "$CANON" ] && { echo "  linked: $d/SKILL.md"; continue; }
+  [ -e "$d/SKILL.md" ] && [ ! -L "$d/SKILL.md" ] && mv "$d/SKILL.md" "$d/SKILL.md.bak"
+  ln -sfn "$CANON" "$d/SKILL.md"
+  echo "  relinked: $d/SKILL.md"
+done

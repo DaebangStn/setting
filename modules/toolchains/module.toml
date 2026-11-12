@@ -1,0 +1,9 @@
+name = "toolchains"
+purpose = "Language toolchains and CLI tools (node/nvm, bun, pixi, uv, micromamba, rust, just, gh, lazygit, rclone, cloudflared, hq, cf, ccusage), latest"
+depends = ["base"]
+needs = ["sudo", "login:cf"]
+
+[[secret]]
+name = "cloudflare cf login"
+check = "timeout 20 cf auth whoami"
+how = "cf auth login (browser sign-in)"

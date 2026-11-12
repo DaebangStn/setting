@@ -1,0 +1,12 @@
+name = "terminal"
+purpose = "Ghostty (PPA) + config, JetBrainsMono Nerd Font, GNOME keys F4 -> hrdrop and Print -> ksnip-last-rect, hrdrop autostart"
+depends = ["base"]
+needs = ["sudo", "gui"]
+
+[[link]]
+src = "files/ghostty/config"
+dst = "~/.config/ghostty/config"
+
+[[link]]
+src = "files/bin/ksnip-last-rect"
+dst = "~/.local/bin/ksnip-last-rect"

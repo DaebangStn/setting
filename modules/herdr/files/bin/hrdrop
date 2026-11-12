@@ -1,0 +1,99 @@
+#!/bin/sh
+# Quake-style drop-down for herdr in Ghostty, driven by a GNOME hotkey.
+#
+# Ghostty's own `global:` keybind needs the XDG GlobalShortcuts portal
+# (GNOME 48+ / KDE 5.27+). This box is GNOME 46 on X11, where Ghostty logs
+# "No such interface org.freedesktop.portal.GlobalShortcuts", so GNOME owns the
+# hotkey and the show/hide happens here.
+#
+# Matching is by X11 instance name, never by title: herdr rewrites the title
+# constantly. GTK also makes unmanaged 1x1 helper windows sharing the class, so
+# candidates are filtered by size.
+# ---- settings (Guake kept these in `guake -p`; here they are just variables) --
+# HEIGHT_PCT=100 uses real fullscreen, so it also covers the GNOME top bar.
+# Anything less parks the window across the top of the screen at that height.
+INSTANCE=hrdrop
+HEIGHT_PCT=100
+# -----------------------------------------------------------------------------
+LOCK="${XDG_RUNTIME_DIR:-/tmp}/hrdrop.lock"
+
+# --hidden: create the window but leave it unmapped. Used by the autostart entry
+# so the first F4 after login is instant, the way Guake preloaded itself.
+START_HIDDEN=0
+[ "$1" = "--hidden" ] && START_HIDDEN=1
+
+real_window() {   # $1 = "--onlyvisible" or empty
+  for w in $(xdotool search $1 --classname "^${INSTANCE}\$" 2>/dev/null); do
+    geom=$(xdotool getwindowgeometry "$w" 2>/dev/null | awk '/Geometry/{print $2}')
+    width=${geom%x*}
+    [ -n "$width" ] && [ "$width" -gt 100 ] 2>/dev/null && { echo "$w"; return 0; }
+  done
+  return 1
+}
+
+go_fullscreen() {   # $1 = window id
+  [ "$HEIGHT_PCT" -ge 100 ] || return 0
+  eval "$(xdotool getdisplaygeometry --shell)"
+  j=0
+  while [ $j -lt 10 ]; do
+    now=$(xdotool getwindowgeometry "$1" 2>/dev/null | awk '/Geometry/{print $2}')
+    [ "$now" = "${WIDTH}x${HEIGHT}" ] && return 0
+    wmctrl -i -r "$1" -b add,fullscreen 2>/dev/null
+    sleep 0.2
+    j=$((j + 1))
+  done
+}
+
+visible=$(real_window --onlyvisible)
+if [ -n "$visible" ] && [ "$START_HIDDEN" = 1 ]; then
+  exit 0          # already running; autostart must never toggle it off
+fi
+if [ -n "$visible" ]; then
+  xdotool windowunmap "$visible"
+  exit 0
+fi
+
+hidden=$(real_window)
+if [ -n "$hidden" ]; then
+  [ "$START_HIDDEN" = 1 ] && exit 0
+  xdotool windowmap "$hidden"
+  xdotool windowactivate "$hidden"
+  # Unmapping can drop the fullscreen state, so re-assert it on the way back.
+  go_fullscreen "$hidden"
+  exit 0
+fi
+
+# Nothing exists yet: launch once. The lock stops a double tap from spawning two.
+if ! mkdir "$LOCK" 2>/dev/null; then
+  exit 0
+fi
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT INT TERM
+
+eval "$(xdotool getdisplaygeometry --shell)"   # WIDTH / HEIGHT
+h=$((HEIGHT * HEIGHT_PCT / 100))
+setsid env -u HERDR_ENV -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID \
+  -u HERDR_SOCKET_PATH -u HERDR_CLIENT_SOCKET_PATH \
+  ghostty --x11-instance-name="$INSTANCE" --window-decoration=false \
+  -e "$HOME/.local/bin/herdr" \
+  </dev/null >/dev/null 2>&1 &
+
+i=0
+while [ $i -lt 80 ]; do
+  wid=$(real_window) && break
+  i=$((i + 1)); sleep 0.25
+done
+[ -z "$wid" ] && exit 1
+sleep 0.5
+if [ "$HEIGHT_PCT" -ge 100 ]; then
+  go_fullscreen "$wid"
+else
+  # Mutter ignores `wmctrl -e` for these client-side-decorated windows;
+  # xdotool talks to the window directly and does work here.
+  xdotool windowsize "$wid" "$WIDTH" "$h"
+  xdotool windowmove "$wid" 0 0
+fi
+if [ "$START_HIDDEN" = 1 ]; then
+  xdotool windowunmap "$wid"
+else
+  xdotool windowactivate "$wid"
+fi

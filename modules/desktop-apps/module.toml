@@ -1,0 +1,4 @@
+name = "desktop-apps"
+purpose = "GUI applications (browsers, chat, editors, media, remote desktop, Hancom HWP), each from its vendor's current release"
+depends = ["base"]
+needs = ["sudo", "gui"]

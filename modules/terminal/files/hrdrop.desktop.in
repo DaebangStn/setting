@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=herdr drop-down
+Comment=Preload the Ghostty drop-down that hosts herdr, so F4 is instant
+Exec=@HOME@/.local/bin/hrdrop --hidden
+Icon=utilities-terminal
+Terminal=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=5
+NoDisplay=false

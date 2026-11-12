@@ -1,0 +1,34 @@
+name = "herdr"
+purpose = "herdr (latest), its config, the hr* helpers, the agent skill stored once, agent integrations, plugins"
+# agents first: `herdr integration install claude|codex` edits ~/.claude/settings.json and writes
+# ~/.codex/hooks.json, so the agents module must have linked its settings before herdr touches them.
+depends = ["agents"]
+needs = []         # hrdrop's xdotool + wmctrl come from base
+
+[[link]]
+src = "files/config.toml"
+dst = "~/.config/herdr/config.toml"
+
+[[link]]
+src = "files/bin/hr"
+dst = "~/.local/bin/hr"
+
+[[link]]
+src = "files/bin/hrwho"
+dst = "~/.local/bin/hrwho"
+
+[[link]]
+src = "files/bin/hrname"
+dst = "~/.local/bin/hrname"
+
+[[link]]
+src = "files/bin/hrdir"
+dst = "~/.local/bin/hrdir"
+
+[[link]]
+src = "files/bin/hrdrop"
+dst = "~/.local/bin/hrdrop"
+
+[[link]]
+src = "files/bin/hrskill"
+dst = "~/.local/bin/hrskill"
