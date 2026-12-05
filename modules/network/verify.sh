@@ -25,6 +25,16 @@ if have ss; then
   esac
 fi
 check "sshfs present" sshfs --version
+case "$(cfg_get ssh_tailnet_only false)" in
+  True | true | 1)
+    if sudo -n true 2>/dev/null; then
+      au=$(sudo -n sshd -T 2>/dev/null | awk '$1=="allowusers"{print $2}' | tr '\n' ' ')
+      other=$(printf '%s' "$au" | tr ' ' '\n' | grep -v '^$' | grep -vE '@(100\.64\.0\.0/10|fd7a:115c:a1e0::/48|127\.0\.0\.1|::1)$' || true)
+      if [ -z "$au" ]; then fail "ssh_tailnet_only: sshd has no AllowUsers; logins are open to every address"
+      elif [ -n "$other" ]; then fail "ssh_tailnet_only: sshd also allows $(printf '%s ' "$other")"
+      else ok "sshd allows logins only from the tailnet and this machine (AllowUsers $au)"; fi
+    else vskip "ssh_tailnet_only: reading sshd -T needs sudo"; fi ;;
+esac
 check "fail2ban active" systemctl is-active fail2ban
 if have fail2ban-client && sudo -n true 2>/dev/null; then
   check "fail2ban sshd jail loaded" sudo -n fail2ban-client status sshd

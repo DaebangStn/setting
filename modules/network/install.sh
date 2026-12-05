@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # network: tailscale, the SSH server (+ fail2ban), sshfs; and, from the private overlay, this
 # host's name, /etc/hosts entries, data-disk fstab entries, sshd settings and fail2ban jail.
+# Host file key: ssh_tailnet_only = true|false  SSH logins only from the tailnet [false]
 # Public mechanism only: every host-specific value comes from the host file or the private
 # overlay (files/etc/*); without them those steps print a skip line.
 . "$SETUP_ROOT/lib/common.sh"
@@ -142,6 +143,30 @@ else
   else install_root_file "$src" "$dst" 0644 && sshd_changed=1
   fi
 fi
+# Tailnet-only logins (host file: ssh_tailnet_only = true). Applied only while tailscale is
+# connected, so turning it on cannot cut this machine off.
+tn_ranges='*@100.64.0.0/10 *@fd7a:115c:a1e0::/48 *@127.0.0.1 *@::1'  # privacy-scan: allow (Tailscale's and loopback ranges, the same everywhere)
+tn_dst=/etc/ssh/sshd_config.d/05-tailnet-only.conf
+tn_src=$(mktemp)
+cat > "$tn_src" <<EOF_TN
+# Installed by the setting repo's network module when the host file sets
+# ssh_tailnet_only = true: SSH logins only from the Tailscale tailnet and this machine.
+# The ranges are the IPv4 and IPv6 address blocks Tailscale assigns, plus loopback.
+AllowUsers $tn_ranges
+EOF_TN
+case "$(cfg_get ssh_tailnet_only false)" in
+  True | true | 1)
+    if [ -f "$tn_dst" ] && cmp -s "$tn_src" "$tn_dst"; then keep "$tn_dst (ssh logins from the tailnet only)"
+    elif ! dry && [ "$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("BackendState",""))' 2>/dev/null)" != Running ]; then
+      warn "ssh_tailnet_only: tailscale is not connected; $tn_dst not installed (run: sudo tailscale up, then re-run)"; rc=1
+    else install_root_file "$tn_src" "$tn_dst" 0644 && sshd_changed=1
+    fi ;;
+  *)
+    if [ -f "$tn_dst" ]; then sudo_run rm -f "$tn_dst" && add "removed $tn_dst (ssh_tailnet_only is off)" && sshd_changed=1
+    else skip "ssh logins from any address (ssh_tailnet_only = true limits them to the tailnet)"
+    fi ;;
+esac
+rm -f "$tn_src"
 if [ "$sshd_changed" = 1 ]; then
   if dry || sudo sshd -t; then sudo_run systemctl reload ssh && add "ssh reloaded"
   else warn "sshd -t rejects the new settings; ssh not reloaded"; rc=1; fi

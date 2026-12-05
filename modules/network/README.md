@@ -40,9 +40,24 @@ hostname = "<this machine's name>"
 Because `setup` picks `hosts/<hostname>.toml` by the current host name, a fresh machine runs
 `setup --host <name> install` the first time.
 
+## Tailnet-only SSH (host file)
+
+```toml
+[module.network]
+ssh_tailnet_only = true   # default false
+```
+
+writes `/etc/ssh/sshd_config.d/05-tailnet-only.conf` with
+`AllowUsers *@100.64.0.0/10 *@fd7a:115c:a1e0::/48 *@127.0.0.1 *@::1`, so sshd accepts logins <!-- privacy-scan: allow (Tailscale's and loopback ranges) -->
+only from Tailscale addresses and from this machine; the port stays open and fail2ban still
+bans what knocks on it. The file is installed only while tailscale is connected (`sshd -t`
+before the reload), and removed again when the key is false. Sessions already open survive
+the reload. With it on, a machine whose tailscale is down is reachable only at its console.
+
 ## Verify
 
 Public: tailscale connected (backend state `Running`), `ssh.service` active and listening on
 the configured port, `sshfs` runs, fail2ban active (its `sshd` jail when sudo is available),
-host name as in the host file. Private: the ssh config parses, present data disks are mounted,
+host name as in the host file; with `ssh_tailnet_only`, sshd's effective `AllowUsers` holds only
+the tailnet and loopback ranges. Private: the ssh config parses, present data disks are mounted,
 the `/etc/hosts` names resolve to the repo's addresses.
