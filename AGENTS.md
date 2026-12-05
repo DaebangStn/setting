@@ -55,7 +55,8 @@ Without the private repo everything public still installs ("public-only mode").
   (keys, tokens, credential files) go in neither repo, and are never printed.
 - No version pinning: install the latest release or the distribution's current package;
   verify behaviour, not version numbers.
-- Excluded on purpose (user, 2026-11-12): agent-inbox, docker, audacity, flameshot.
+- Excluded on purpose (user, 2026-11-12): agent-inbox, docker, audacity, flameshot;
+  micromamba (user, 2026-12-05: projects build with pixi).
   Project environments (project services, datasets, per-project toolchains) are not this
   repo's; projects bootstrap themselves and may drop shell fragments into `~/.zshrc.d/`.
 - Run long work (apt, downloads, `setup install` of several modules) as background tasks and

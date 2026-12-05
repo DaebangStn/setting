@@ -1,5 +1,5 @@
 name = "toolchains"
-purpose = "Language toolchains and CLI tools (node/nvm, bun, pixi, uv, micromamba, rust, just, gh, lazygit, rclone, cloudflared, hq, cf, ccusage), latest"
+purpose = "Language toolchains and CLI tools (node/nvm, bun, pixi, uv, rust, just, gh, lazygit, rclone, cloudflared, hq, cf, ccusage), latest"
 depends = ["base"]
 needs = ["sudo", "login:cf"]
 

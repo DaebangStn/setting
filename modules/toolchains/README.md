@@ -12,7 +12,6 @@ kept as it is, so a second run prints only `=` lines.
 | `bun` | the official `bun-linux-<arch>.zip` from the latest oven-sh/bun release (what `bun.sh/install` downloads; the script itself has no switch to leave rc files alone); links `bun`, `bunx` into `~/.local/bin` | `~/.bun/bin` |
 | `pixi` | `https://pixi.sh/install.sh` with `PIXI_NO_PATH_UPDATE=1` | `~/.pixi/bin` |
 | `uv` | `https://astral.sh/uv/install.sh` with `UV_NO_MODIFY_PATH=1` | `~/.local/bin` |
-| `micromamba` | `micro.mamba.pm/api/micromamba/<platform>/latest` binary | `~/.local/bin` |
 | `rust` | `https://sh.rustup.rs -y --no-modify-path` (stable toolchain) | `~/.cargo`, `~/.rustup` |
 | `just` | `https://just.systems/install.sh --to ~/.local/bin` | `~/.local/bin` |
 | `gh` | apt source `cli.github.com/packages` | apt |
@@ -27,8 +26,8 @@ Codex (npm) is installed by the `agents` module, not here.
 
 ```toml
 [module.toolchains]
-tools = ["node", "cf", "ccusage", "bun", "pixi", "uv", "micromamba", "rust", "just", "gh",
-         "lazygit", "rclone", "cloudflared", "hq"]   # default: all of them
+tools = ["node", "cf", "ccusage", "bun", "pixi", "uv", "rust", "just", "gh", "lazygit",
+         "rclone", "cloudflared", "hq"]   # default: all of them
 ```
 
 Tools install in the fixed order above (node before the npm globals) whatever order the list
@@ -37,10 +36,9 @@ uses.
 ## Why it is shaped this way
 
 - No installer edits shell rc files (nvm `PROFILE=/dev/null`, `PIXI_NO_PATH_UPDATE=1`,
-  `UV_NO_MODIFY_PATH=1`, rustup `--no-modify-path`; bun and micromamba are unpacked from their
-  release archives; `micromamba shell init` is never run): after adoption `~/.zshrc` is a link
-  into the `shell` module, and the `PATH`, nvm, cargo and micromamba init lines live in its
-  `~/.zshrc.d/` fragments.
+  `UV_NO_MODIFY_PATH=1`, rustup `--no-modify-path`; bun is unpacked from its release
+  archive): after adoption `~/.zshrc` is a link into the `shell` module, and the `PATH`, nvm
+  and cargo init lines live in its `~/.zshrc.d/` fragments.
 - User-local binaries (`~/.local/bin`) need no sudo; only `gh` uses apt.
 - `hq` keeps the layout an existing HyperQueue deployment uses (`~/.local/opt/hq/bin/hq` ->
   `versions/<v>/hq`), so project scripts that call that path keep working. Project files in

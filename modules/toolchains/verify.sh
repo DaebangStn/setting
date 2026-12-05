@@ -2,7 +2,7 @@
 # toolchains: every selected tool runs (found on PATH or in its installer's home).
 . "$SETUP_ROOT/lib/common.sh"
 
-ALL_TOOLS="node bun pixi uv micromamba rust just gh lazygit rclone cloudflared hq cf ccusage"
+ALL_TOOLS="node bun pixi uv rust just gh lazygit rclone cloudflared hq cf ccusage"
 mapfile -t want < <(cfg_list tools)
 [ ${#want[@]} -eq 0 ] && read -r -a want <<<"$ALL_TOOLS"
 
@@ -18,7 +18,6 @@ for t in "${want[@]}"; do
     bun) check bun bun --version ;;
     pixi) check pixi pixi --version ;;
     uv) check uv uv --version ;;
-    micromamba) check micromamba micromamba --version ;;
     rust) check "cargo (rustup default toolchain)" cargo --version ;;
     just) check just just --version ;;
     gh) check gh gh --version ;;

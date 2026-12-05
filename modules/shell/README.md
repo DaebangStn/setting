@@ -19,7 +19,7 @@ zsh with antigen + oh-my-zsh, and `~/.zshrc` split into ordered fragments.
   - `10-path.zsh`: `~/.local/bin` first on PATH.
   - `20-aliases.zsh`: `ccp` (xsel to clipboard), `ur` (uv run), `pr` (pixi run), `gitrst`,
     `gitconfigpush`, `gitrebase`.
-  - `30-toolchains.zsh`: micromamba hook, pixi, nvm, bun (+ completions), kimi-code PATH.
+  - `30-toolchains.zsh`: pixi, nvm, bun (+ completions), kimi-code PATH.
   - `40-agents.zsh`: `HRMATH_AGENTS=0`, `_hrmath_should_wrap`, the `claude()` / `codex()`
     wrappers (hrmath under herdr when enabled; `codex --no-daemon` for interactive sessions),
     `ccdays N` (ccusage daily over the last N days).

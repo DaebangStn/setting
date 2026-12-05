@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # toolchains: language toolchains and CLI tools, each from its official installer or release,
-# at the latest version. A tool already on PATH is kept. Shell init lines (PATH, nvm, mamba
-# hooks) belong to the shell module; installers here are told not to edit shell rc files.
+# at the latest version. A tool already on PATH is kept. Shell init lines (PATH, nvm,
+# cargo) belong to the shell module; installers here are told not to edit shell rc files.
 . "$SETUP_ROOT/lib/common.sh"
 
-ALL_TOOLS="node bun pixi uv micromamba rust just gh lazygit rclone cloudflared hq cf ccusage"
+ALL_TOOLS="node bun pixi uv rust just gh lazygit rclone cloudflared hq cf ccusage"
 mapfile -t want < <(cfg_list tools)
 [ ${#want[@]} -eq 0 ] && read -r -a want <<<"$ALL_TOOLS"
 
@@ -117,16 +117,6 @@ t_uv() {
   if on_path uv "$BIN"; then keep "uv $(command -v uv || echo "$BIN/uv")"
   else pipe_installer uv https://astral.sh/uv/install.sh UV_NO_MODIFY_PATH=1 && { dry || add "uv in $BIN"; }
   fi
-}
-
-t_micromamba() {
-  if on_path micromamba "$BIN"; then keep "micromamba $(command -v micromamba || echo "$BIN/micromamba")"; return 0; fi
-  local plat=linux-64; [ "$ARCH" = arm64 ] && plat=linux-aarch64
-  if dry; then printf '  .  would install micromamba (latest, %s) into %s\n' "$plat" "$BIN/micromamba"; return 0; fi
-  local tmp; tmp=$(mktemp -d)
-  curl -fsSL --retry 3 "https://micro.mamba.pm/api/micromamba/$plat/latest" | tar -xj -C "$tmp" bin/micromamba \
-    && mkdir -p "$BIN" && install -m 0755 "$tmp/bin/micromamba" "$BIN/micromamba" && add "micromamba in $BIN/micromamba"
-  rm -rf "$tmp"
 }
 
 t_rust() {
