@@ -13,13 +13,25 @@ Setting a name also
     an agent can rename itself; it is skipped only while herdr sees the pane
     blocked on a dialog, where the keystrokes would answer the dialog instead
     (`unknown`, as in a fresh session or during a `! hrname` command, is typed).
+  * types `/rename <name>` into an Antigravity CLI (agy) pane, which renames
+    its conversation. agy does not retitle the terminal, so there is nothing
+    to wait for; like Claude it is skipped only at a dialog (`blocked`).
+    Mid-turn (agy running hrname itself) the line waits in agy's input queue.
 --clear only drops the herdr name: a tab label or Claude session name has no
 "unset" to go back to.
+
+herdr drops an agent's name whenever the pane reports a new session id (agy
+reports its conversation id before every turn, so a new or resumed
+conversation lost the name). hrname therefore keeps the name per pane in
+~/.local/state/hrname/, and `hrname --hook`, run as an agy PreInvocation hook
+next to herdr's own (~/.gemini/config/hooks.json), puts it back once herdr has
+taken the new session.
 
 usage:
   hrname             show the current name
   hrname <name>      set it   ([a-z][a-z0-9_-]{0,31}, unique among agents)
   hrname --clear     drop it
+  hrname --hook      agy hook: re-apply this pane's saved name (stdin: hook payload)
 """
 import json
 import os
@@ -28,6 +40,29 @@ import sys
 import time
 
 HERDR = os.path.expanduser("~/.local/bin/herdr")
+STATE = os.path.expanduser("~/.local/state/hrname")
+
+
+def state_file(pane_id):
+    return os.path.join(STATE, pane_id.replace(":", "_"))
+
+
+def save_name(pane_id, name):
+    os.makedirs(STATE, exist_ok=True)
+    path = state_file(pane_id)
+    if name:
+        with open(path, "w") as f:
+            f.write(name + "\n")
+    elif os.path.exists(path):
+        os.remove(path)
+
+
+def saved_name(pane_id):
+    try:
+        with open(state_file(pane_id)) as f:
+            return f.read().strip() or None
+    except FileNotFoundError:
+        return None
 
 
 def herdr(*args):
@@ -85,8 +120,45 @@ def rename_claude_session(pane, name):
     print(f"claude session: /rename {name} typed; it runs once the pane takes input (after a `!` command or the turn)")
 
 
+def rename_agy_conversation(pane, name):
+    pane_id = pane["pane_id"]
+    status = settled_status(pane_id, pane.get("agent_status"))
+    if status == "blocked":
+        print(f"agy conversation: not renamed, pane is at a dialog (run /rename {name} there)")
+        return
+    herdr("pane", "send-text", pane_id, f"/rename {name}")
+    herdr("pane", "send-keys", pane_id, "enter")
+    print(f"agy conversation: /rename {name} typed")
+
+
+def reassert_from_hook():
+    """agy PreInvocation hook: wait until herdr holds the conversation id this
+    turn reports (herdr's own hook reports it and clears the name when it is
+    new), then put the pane's saved name back. Always prints the empty JSON
+    object agy expects."""
+    try:
+        payload = json.load(sys.stdin)
+    except Exception:
+        payload = {}
+    pane_id = os.environ.get("HERDR_PANE_ID")
+    name = saved_name(pane_id) if pane_id else None
+    session = payload.get("conversationId") if isinstance(payload, dict) else None
+    if name:
+        for _ in range(30):
+            a = herdr("agent", "get", pane_id).get("result", {}).get("agent", {})
+            if not session or (a.get("agent_session") or {}).get("value") == session:
+                break
+            time.sleep(0.1)
+        if a.get("name") != name:
+            herdr("agent", "rename", pane_id, name)
+    print("{}")
+
+
 def main():
     arg = sys.argv[1] if len(sys.argv) > 1 else None
+    if arg == "--hook":
+        reassert_from_hook()
+        return
     pane = current_pane()
     pane_id = pane["pane_id"]
 
@@ -102,6 +174,7 @@ def main():
     if not r or "error" in r:
         sys.exit(1)  # herdr already reported the reason on stderr
     name = r["result"]["agent"].get("name")
+    save_name(pane_id, name)
     print(name or "cleared")
     if not name:
         return
@@ -109,6 +182,8 @@ def main():
     rename_tab(pane["tab_id"], name)
     if pane.get("agent") == "claude":
         rename_claude_session(pane, name)
+    elif pane.get("agent") == "agy":
+        rename_agy_conversation(pane, name)
 
 
 if __name__ == "__main__":
