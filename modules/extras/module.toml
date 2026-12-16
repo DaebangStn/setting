@@ -19,3 +19,7 @@ dst = "~/.local/bin/adb-unlock"
 [[link]]
 src = "files/bin/claude-cred-switch"
 dst = "~/.local/bin/claude-cred-switch"
+
+[[link]]
+src = "files/bin/transcribe"
+dst = "~/.local/bin/transcribe"

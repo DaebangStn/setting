@@ -1,0 +1,97 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["faster-whisper"]
+# ///
+"""Transcribe audio or video files with faster-whisper (Whisper large-v3 by default).
+
+    transcribe talk.m4a                      # timestamped lines on stdout, language detected
+    transcribe -l ko memo.m4a -f srt -o out/  # out/memo.srt
+    transcribe --device cuda a.wav b.mp3      # GPU (default cpu: GPUs are often shared)
+
+The model downloads once into the Hugging Face cache (~/.cache/huggingface/hub).
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+
+def load_audio(path: Path):
+    """16 kHz mono float32 via the system ffmpeg (PyAV releases break faster-whisper's own decoder)."""
+    import numpy as np
+
+    pcm = subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(path), "-f", "s16le", "-ac", "1", "-ar", "16000", "-"],
+        check=True, stdout=subprocess.PIPE,
+    ).stdout
+    return np.frombuffer(pcm, np.int16).astype(np.float32) / 32768.0
+
+
+def stamp(t: float, sep: str = ",") -> str:
+    h, rem = divmod(int(t * 1000), 3_600_000)
+    m, rem = divmod(rem, 60_000)
+    s, ms = divmod(rem, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d}{sep}{ms:03d}"
+
+
+def render(segs, fmt: str) -> str:
+    if fmt == "text":
+        return "\n".join(s.text.strip() for s in segs) + "\n"
+    if fmt == "srt":
+        return "".join(
+            f"{i}\n{stamp(s.start)} --> {stamp(s.end)}\n{s.text.strip()}\n\n"
+            for i, s in enumerate(segs, 1)
+        )
+    return "".join(f"[{stamp(s.start, '.')} - {stamp(s.end, '.')}] {s.text.strip()}\n" for s in segs)
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("files", nargs="+", type=Path)
+    p.add_argument("-l", "--lang", default=None, help="language code (ko, en, ...); default: detect")
+    p.add_argument("-m", "--model", default="large-v3", help="model name or path (default large-v3)")
+    p.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
+    p.add_argument("-f", "--format", default="stamped", choices=["stamped", "text", "srt"])
+    p.add_argument("-o", "--out", type=Path, help="output directory (one <stem>.<ext> per file); default stdout")
+    p.add_argument("--threads", type=int, default=min(8, os.cpu_count() or 1), help="CPU threads")
+    p.add_argument("--beam", type=int, default=5)
+    p.add_argument("--no-vad", action="store_true", help="keep silence (no voice activity filter)")
+    a = p.parse_args()
+
+    if shutil.which("ffmpeg") is None:
+        print("transcribe: ffmpeg not found (apt install ffmpeg)", file=sys.stderr)
+        return 1
+    from faster_whisper import WhisperModel
+
+    compute = "int8" if a.device == "cpu" else "float16"
+    model = WhisperModel(a.model, device=a.device, compute_type=compute, cpu_threads=a.threads)
+    ext = {"stamped": "txt", "text": "txt", "srt": "srt"}[a.format]
+    rc = 0
+    for f in a.files:
+        if not f.is_file():
+            print(f"transcribe: no such file: {f}", file=sys.stderr)
+            rc = 1
+            continue
+        segs, info = model.transcribe(load_audio(f), language=a.lang, beam_size=a.beam, vad_filter=not a.no_vad)
+        if a.out is None:
+            if len(a.files) > 1:
+                print(f"== {f}")
+            if a.format == "srt":  # numbered blocks: render once
+                sys.stdout.write(render(list(segs), "srt"))
+            else:  # stream lines as segments finish
+                for s in segs:
+                    sys.stdout.write(render([s], a.format))
+                    sys.stdout.flush()
+        else:
+            a.out.mkdir(parents=True, exist_ok=True)
+            dst = a.out / f"{f.stem}.{ext}"
+            dst.write_text(render(list(segs), a.format), encoding="utf-8")
+            print(f"{f} -> {dst} ({info.language}, {info.duration:.0f} s)", file=sys.stderr)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -38,6 +38,11 @@ if want adb-unlock; then apt_install adb || die "apt install adb failed"; else s
 # claude-cred-switch: a link only (python3 stdlib)
 want claude-cred-switch || skip "claude-cred-switch (not in host key items)"
 
+# transcribe: a link only; a uv inline script (faster-whisper), uv builds its env on first run
+if ! want transcribe; then skip "transcribe (not in host key items)"
+elif ! have uv; then warn "transcribe: uv missing (toolchains module installs it)"
+else keep "transcribe (uv script)"; fi
+
 # ccswap: Claude account switcher, a PyPI package installed as a uv tool
 if ! want ccswap; then skip "ccswap (not in host key items)"
 elif uv tool list 2>/dev/null | grep -q '^ccswap '; then keep "uv tool ccswap"

@@ -34,6 +34,7 @@ fi
 
 if want adb-unlock; then check "adb (for adb-unlock)" adb version; fi
 if want claude-cred-switch; then check "claude-cred-switch parses" python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read()); print(sys.argv[1])' "$HOME/.local/bin/claude-cred-switch"; fi
+if want transcribe; then check "transcribe (uv script, faster-whisper)" "$HOME/.local/bin/transcribe" --help; fi
 if want ccswap; then
   if uv tool list 2>/dev/null | grep -q '^ccswap '; then ok "uv tool ccswap: $(uv tool list 2>/dev/null | grep '^ccswap ')"
   else fail "ccswap not installed as a uv tool"; fi
