@@ -49,9 +49,10 @@ would then block the link.
   the `~/.local/bin/hrskill` link is made after install.sh.
 - **Integrations.** herdr-owned hook files giving the sidebar working/idle/blocked state. Add
   custom hooks beside them, never inside; herdr overwrites them on install.
-- **Plugins.** Only those the host file lists. `devswha/herdr-web-ui` builds with `bun`
-  (toolchains module); `0cv/herdr-mobile-relay` downloads its release bundle, then needs a human
-  pairing step (`herdr plugin action invoke setup --plugin herdr-mobile-relay.events`).
+- **Plugins.** Only those the host file lists. `0cv/herdr-mobile-relay` downloads its release
+  bundle, then needs a human pairing step (`herdr plugin action invoke setup --plugin
+  herdr-mobile-relay.events`). `devswha/herdr-web-ui` is no longer carried (removed 2026-12-20:
+  the user replaces it with an app of their own that keeps Claude Code's dictation).
 
 ## Host keys (`[module.herdr]`)
 

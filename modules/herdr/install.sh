@@ -59,10 +59,6 @@ else
       keep "herdr plugin $p"
       continue
     fi
-    if [ "$p" = devswha/herdr-web-ui ] && ! have bun; then
-      warn "herdr plugin $p needs bun (toolchains module) to build; skipped"
-      continue
-    fi
     run "$HERDR" plugin install --yes "$p" && add "herdr plugin $p"
     if [ "$p" = 0cv/herdr-mobile-relay ]; then
       warn "pair a phone (human step): herdr plugin action invoke setup --plugin herdr-mobile-relay.events"
