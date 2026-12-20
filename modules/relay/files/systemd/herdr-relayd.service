@@ -1,0 +1,12 @@
+[Unit]
+Description=herdr-relay adapter: herdr panes and Claude Code dictation for laptops and the phone (tailnet only)
+After=pipewire.service wireplumber.service
+
+[Service]
+ExecStart=%h/.local/bin/herdr-relayd
+Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

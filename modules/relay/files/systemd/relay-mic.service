@@ -1,0 +1,12 @@
+[Unit]
+Description=herdr-relay microphone: sends this machine's mic to the desktop only while Claude Code records
+After=pipewire.service
+
+[Service]
+EnvironmentFile=%h/.config/herdr-relay/mic.env
+ExecStart=%h/.local/bin/relay-mic
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

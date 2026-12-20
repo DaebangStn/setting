@@ -1,0 +1,13 @@
+name = "relay"
+purpose = "herdr-relay: Claude Code dictation and herdr panes from laptops and the phone (adapter on the desktop, microphone daemon on laptops)"
+depends = ["toolchains", "herdr"]
+needs = []
+
+# systemd user units; install.sh enables the one the host's role needs.
+[[link]]
+src = "files/systemd/herdr-relayd.service"
+dst = "~/.config/systemd/user/herdr-relayd.service"
+
+[[link]]
+src = "files/systemd/relay-mic.service"
+dst = "~/.config/systemd/user/relay-mic.service"
