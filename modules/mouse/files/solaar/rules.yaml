@@ -1,0 +1,46 @@
+%YAML 1.3
+# Mouse forward / back buttons (diverted by the mouse module's install.sh).
+# In Ghostty: forward held = Alt+V held (Claude Code voice push-to-talk, hold mode),
+# back = one Enter (send the dictated prompt). Anywhere else: the ordinary forward / back.
+# Solaar stops at the first rule that reaches an action; a rule whose condition fails passes on.
+---
+- Key: [Forward Button, pressed]
+- Process: ghostty
+- KeyPress: [[Alt_L, v], depress]
+...
+---
+- Key: [Forward Button, pressed]
+- MouseClick: [button9, depress]
+...
+---
+- Key: [Forward Button, released]
+- Process: ghostty
+- KeyPress: [[Alt_L, v], release]
+...
+---
+# Not in Ghostty: release both, since focus may have left Ghostty while the button was held (a
+# release of a key that is not down does nothing).
+- Key: [Forward Button, released]
+- KeyPress: [[Alt_L, v], release]
+- MouseClick: [button9, release]
+...
+---
+- Key: [Back Button, pressed]
+- Process: ghostty
+- KeyPress: [Return, click]
+...
+---
+- Key: [Back Button, pressed]
+- MouseClick: [button8, depress]
+...
+---
+# Consumes the release in Ghostty (Return is already up after the click), so Ghostty never gets a
+# lone button-8 release.
+- Key: [Back Button, released]
+- Process: ghostty
+- KeyPress: [Return, release]
+...
+---
+- Key: [Back Button, released]
+- MouseClick: [button8, release]
+...

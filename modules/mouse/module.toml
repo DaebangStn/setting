@@ -1,0 +1,9 @@
+name = "mouse"
+purpose = "Logitech mouse buttons through Solaar: forward = Claude Code voice push-to-talk (Alt+V), back = Enter, in the terminal only"
+depends = ["base"]
+needs = ["sudo", "gui"]
+
+# Solaar rules: evaluated on every diverted button event (Process = the focused window's program).
+[[link]]
+src = "files/solaar/rules.yaml"
+dst = "~/.config/solaar/rules.yaml"

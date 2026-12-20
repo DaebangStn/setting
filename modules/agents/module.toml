@@ -12,6 +12,12 @@ dst = "~/.claude/skills/interactive-shells"
 src = "files/claude/skills/hwpforge"
 dst = "~/.claude/skills/hwpforge"
 
+# Claude Code key bindings: Alt+V is voice push-to-talk too (Space stays); the mouse module
+# sends Alt+V from the mouse forward button.
+[[link]]
+src = "files/claude/keybindings.json"
+dst = "~/.claude/keybindings.json"
+
 [[secret]]
 name = "Claude Code login"
 check = "test -s ~/.claude/.credentials.json"
