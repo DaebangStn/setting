@@ -33,6 +33,7 @@ class TranscribeTest(unittest.TestCase):
         self.assertEqual(tr.untranscribed([(0, 60), (70, 75)], lines), [(10, 45)])
         self.assertEqual(tr.untranscribed([(0, 60)], [tr.Line(0, 60, "x")]), [])
         self.assertEqual(tr.untranscribed([(0, 20)], []), [(0, 20)])
+        self.assertEqual(tr.untranscribed([(0, 6), (6.5, 12), (15, 20)], []), [(0, 12)])
 
     def test_render(self):
         lines = [tr.Line(1, 2.5, " 네", "1")]

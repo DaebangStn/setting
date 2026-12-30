@@ -91,9 +91,15 @@ def by_speaker(words, turns) -> list[Line]:
 
 
 def untranscribed(speech, lines, at_least: float = 10.0) -> list[tuple[float, float]]:
-    """Stretches of at least `at_least` seconds of speech that no line covers."""
-    out, spans = [], sorted((x.start, x.end) for x in lines)
+    """Stretches of at least `at_least` seconds of speech (pauses under 2 s count as speech) that no line covers."""
+    joined: list[tuple[float, float]] = []
     for a, b in speech:
+        if joined and a - joined[-1][1] < 2.0:
+            joined[-1] = (joined[-1][0], b)
+        else:
+            joined.append((a, b))
+    out, spans = [], sorted((x.start, x.end) for x in lines)
+    for a, b in joined:
         for s, e in [*spans, (float("inf"), float("inf"))]:
             if e <= a:
                 continue
@@ -187,13 +193,14 @@ def main() -> int:
         log("ffmpeg not found (apt install ffmpeg)")
         return 1
     from faster_whisper import WhisperModel
-    from faster_whisper.vad import get_speech_timestamps
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
 
     speakers = a.speakers or a.num_speakers is not None
     jobs = max(1, a.threads // 4) if a.device == "cpu" else 1
     model = WhisperModel(a.model, device=a.device, compute_type="int8" if a.device == "cpu" else "float16",
                          cpu_threads=max(1, a.threads // jobs), num_workers=jobs)
     ext = {"stamped": "txt", "text": "txt", "srt": "srt"}[a.format]
+    pauses = VadOptions(min_silence_duration_ms=300)
     rc = 0
     for f in a.files:
         if not f.is_file():
@@ -203,21 +210,28 @@ def main() -> int:
         t0 = time.time()
         audio = load_audio(f)
         duration = len(audio) / SR
-        speech = [(t["start"] / SR, t["end"] / SR) for t in get_speech_timestamps(audio)]
+        speech = [(t["start"] / SR, t["end"] / SR) for t in get_speech_timestamps(audio, pauses)]
         lang = a.lang or model.detect_language(audio, vad_filter=not a.no_vad)[0]
         turns = diarize(audio, a.device, jobs, a.threads, a.num_speakers) if speakers else []
         if speakers:
             log(f"{f.name}: {len({t[2] for t in turns})} speakers, {time.time() - t0:.0f} s")
         edges = [0.0, *cut_points(speech, duration), duration]
 
-        def piece(span) -> list[Line]:
-            t, end = span
+        def heard(t: float, end: float) -> list[Line]:
             segs, _ = model.transcribe(audio[int(t * SR):int(end * SR)], language=lang, beam_size=a.beam,
                                        vad_filter=not a.no_vad, word_timestamps=speakers,
                                        condition_on_previous_text=False)  # a repeated line would feed itself
             if not speakers:
                 return [Line(t + s.start, t + s.end, s.text) for s in segs]
             return [x for s in segs for x in by_speaker([(t + w.start, t + w.end, w.word) for w in s.words], turns)]
+
+        def piece(span) -> list[Line]:
+            t, end = span
+            got = heard(t, end)
+            within = [(max(s, t), min(e, end)) for s, e in speech if s < end and e > t]
+            for gap in untranscribed(within, got):  # Whisper can skip part of a window: hear it by itself
+                got += heard(*gap)
+            return sorted(got)
 
         if a.out is None and len(a.files) > 1:
             print(f"== {f}")
