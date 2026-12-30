@@ -1,22 +1,45 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["faster-whisper"]
+# dependencies = ["faster-whisper", "pyannote.audio"]
 # ///
-"""Transcribe audio or video files with faster-whisper (Whisper large-v3 by default).
+"""Transcribe audio or video files with faster-whisper (Whisper large-v3 by default), optionally by speaker.
 
     transcribe talk.m4a                      # timestamped lines on stdout, language detected
-    transcribe -l ko memo.m4a -f srt -o out/  # out/memo.srt
-    transcribe --device cuda a.wav b.mp3      # GPU (default cpu: GPUs are often shared)
+    transcribe -l ko -s meeting.mp3          # each line starts with who speaks (화자 1, 화자 2, ...)
+    transcribe -l ko --num-speakers 3 a.mp3  # the same, when the number of speakers is known
+    transcribe -l ko memo.m4a -f srt -o out/ # out/memo.srt
+    transcribe --device cuda a.wav b.mp3     # GPU (default cpu: GPUs are often shared)
 
-The model downloads once into the Hugging Face cache (~/.cache/huggingface/hub).
+A long recording is cut at pauses and several pieces are transcribed at once on one shared model.
+Speakers come from pyannote speaker-diarization-community-1, run over the whole recording so that a
+voice keeps its number. That model is gated: accept its terms once on huggingface.co and log in with
+`hf auth login`. Models download once into the Hugging Face cache (~/.cache/huggingface/hub).
 """
 import argparse
 import os
 import shutil
 import subprocess
 import sys
+import time
+import warnings
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
+
+SR = 16000
+DIARIZER = "pyannote/speaker-diarization-community-1"
+
+
+class Line(NamedTuple):
+    start: float
+    end: float
+    text: str
+    speaker: str | None = None
+
+
+def log(msg: str) -> None:
+    print(f"transcribe: {msg}", file=sys.stderr, flush=True)
 
 
 def load_audio(path: Path):
@@ -24,10 +47,104 @@ def load_audio(path: Path):
     import numpy as np
 
     pcm = subprocess.run(
-        ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(path), "-f", "s16le", "-ac", "1", "-ar", "16000", "-"],
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(path), "-f", "s16le", "-ac", "1", "-ar", str(SR), "-"],
         check=True, stdout=subprocess.PIPE,
     ).stdout
     return np.frombuffer(pcm, np.int16).astype(np.float32) / 32768.0
+
+
+def cut_points(speech, duration: float, piece: float = 300.0, window: float = 60.0) -> list[float]:
+    """Times to cut at: near every `piece` seconds, the middle of the longest pause within `window`."""
+    pauses = [(a[1], b[0]) for a, b in zip(speech, speech[1:])]
+    cuts = []
+    for k in range(1, int(duration // piece) + 1):
+        near = [p for p in pauses if abs((p[0] + p[1]) / 2 - k * piece) <= window]
+        if near and duration - k * piece > window:
+            a, b = max(near, key=lambda p: p[1] - p[0])
+            cuts.append((a + b) / 2)
+    return sorted(set(cuts))
+
+
+def speaker_of(start: float, end: float, turns) -> str | None:
+    """The speaker whose turns cover most of [start, end]; with no overlap, the nearest turn's."""
+    if not turns:
+        return None
+    cover: dict[str, float] = {}
+    for a, b, who in turns:
+        if a < end and b > start:
+            cover[who] = cover.get(who, 0.0) + min(b, end) - max(a, start)
+    if cover:
+        return max(cover, key=cover.get)
+    return min(turns, key=lambda t: max(t[0] - end, start - t[1]))[2]
+
+
+def by_speaker(words, turns) -> list[Line]:
+    """Words (start, end, text) as lines that break where the speaker changes."""
+    lines: list[Line] = []
+    for start, end, text in words:
+        who = speaker_of(start, end, turns)
+        if lines and lines[-1].speaker == who:
+            lines[-1] = lines[-1]._replace(end=end, text=lines[-1].text + text)
+        else:
+            lines.append(Line(start, end, text, who))
+    return lines
+
+
+def untranscribed(speech, lines, at_least: float = 10.0) -> list[tuple[float, float]]:
+    """Stretches of at least `at_least` seconds of speech that no line covers."""
+    out, spans = [], sorted((x.start, x.end) for x in lines)
+    for a, b in speech:
+        for s, e in [*spans, (float("inf"), float("inf"))]:
+            if e <= a:
+                continue
+            if min(s, b) - a >= at_least:
+                out.append((a, min(s, b)))
+            a = max(a, e)
+            if a >= b:
+                break
+    return out
+
+
+class SharedEmbedding:
+    """pyannote's voice embedding, computed once per piece of audio and several pieces at once.
+
+    pyannote passes each piece once per candidate speaker, with another mask each time; the masks can go
+    together in one call, with the same result.
+    """
+
+    def __init__(self, embedding, masks_per_piece: int, jobs: int):
+        self._embedding, self._masks, self._pool = embedding, masks_per_piece, ThreadPoolExecutor(jobs)
+
+    def __getattr__(self, name):
+        return getattr(self._embedding, name)
+
+    def __call__(self, waveforms, masks):
+        import numpy as np
+
+        waves = waveforms[::self._masks]
+        masks = masks.reshape(len(waves), self._masks, -1)
+        parts = list(self._pool.map(self._embedding, waves.split(8), masks.split(8)))
+        return np.concatenate(parts).reshape(len(waveforms), -1)
+
+
+def diarize(audio, device: str, jobs: int, threads: int, num_speakers: int | None):
+    """Speaker turns (start, end, name) without overlap, names numbered in order of appearance."""
+    warnings.filterwarnings("ignore")  # pyannote warns about its own decoder, which is not used here
+    import torch
+    from pyannote.audio import Pipeline
+
+    torch.set_num_threads(max(1, threads // jobs))  # per job
+    pipe = Pipeline.from_pretrained(DIARIZER)
+    if pipe is None:
+        raise SystemExit(f"transcribe: cannot load {DIARIZER}: accept its terms on huggingface.co, then `hf auth login`")
+    pipe.to(torch.device(device))
+    candidates = len(pipe._segmentation.model.specifications.classes)
+    pipe._embedding = SharedEmbedding(pipe._embedding, candidates, jobs)
+    pipe.embedding_batch_size = 8 * candidates * jobs
+    result = pipe({"waveform": torch.from_numpy(audio)[None], "sample_rate": SR}, num_speakers=num_speakers)
+    number: dict[str, str] = {}
+    return [(s.start, s.end, number.setdefault(k, str(len(number) + 1)))
+            for s, _, k in result.exclusive_speaker_diarization.itertracks(yield_label=True)]
 
 
 def stamp(t: float, sep: str = ",") -> str:
@@ -37,59 +154,88 @@ def stamp(t: float, sep: str = ",") -> str:
     return f"{h:02d}:{m:02d}:{s:02d}{sep}{ms:03d}"
 
 
-def render(segs, fmt: str) -> str:
-    if fmt == "text":
-        return "\n".join(s.text.strip() for s in segs) + "\n"
-    if fmt == "srt":
-        return "".join(
-            f"{i}\n{stamp(s.start)} --> {stamp(s.end)}\n{s.text.strip()}\n\n"
-            for i, s in enumerate(segs, 1)
-        )
-    return "".join(f"[{stamp(s.start, '.')} - {stamp(s.end, '.')}] {s.text.strip()}\n" for s in segs)
+def render(lines, fmt: str, lang: str, first: int = 1) -> str:
+    name = "화자" if lang == "ko" else "Speaker"
+    out = []
+    for i, x in enumerate(lines, first):
+        text = f"{name} {x.speaker}: {x.text.strip()}" if x.speaker else x.text.strip()
+        if fmt == "text":
+            out.append(f"{text}\n")
+        elif fmt == "srt":
+            out.append(f"{i}\n{stamp(x.start)} --> {stamp(x.end)}\n{text}\n\n")
+        else:
+            out.append(f"[{stamp(x.start, '.')} - {stamp(x.end, '.')}] {text}\n")
+    return "".join(out)
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("files", nargs="+", type=Path)
     p.add_argument("-l", "--lang", default=None, help="language code (ko, en, ...); default: detect")
+    p.add_argument("-s", "--speakers", action="store_true", help="say who speaks on each line")
+    p.add_argument("--num-speakers", type=int, help="number of speakers, when known (implies -s)")
     p.add_argument("-m", "--model", default="large-v3", help="model name or path (default large-v3)")
     p.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
     p.add_argument("-f", "--format", default="stamped", choices=["stamped", "text", "srt"])
     p.add_argument("-o", "--out", type=Path, help="output directory (one <stem>.<ext> per file); default stdout")
-    p.add_argument("--threads", type=int, default=min(8, os.cpu_count() or 1), help="CPU threads")
+    p.add_argument("--threads", type=int, default=min(16, os.cpu_count() or 1), help="CPU threads (default up to 16)")
     p.add_argument("--beam", type=int, default=5)
     p.add_argument("--no-vad", action="store_true", help="keep silence (no voice activity filter)")
     a = p.parse_args()
 
     if shutil.which("ffmpeg") is None:
-        print("transcribe: ffmpeg not found (apt install ffmpeg)", file=sys.stderr)
+        log("ffmpeg not found (apt install ffmpeg)")
         return 1
     from faster_whisper import WhisperModel
+    from faster_whisper.vad import get_speech_timestamps
 
-    compute = "int8" if a.device == "cpu" else "float16"
-    model = WhisperModel(a.model, device=a.device, compute_type=compute, cpu_threads=a.threads)
+    speakers = a.speakers or a.num_speakers is not None
+    jobs = max(1, a.threads // 4) if a.device == "cpu" else 1
+    model = WhisperModel(a.model, device=a.device, compute_type="int8" if a.device == "cpu" else "float16",
+                         cpu_threads=max(1, a.threads // jobs), num_workers=jobs)
     ext = {"stamped": "txt", "text": "txt", "srt": "srt"}[a.format]
     rc = 0
     for f in a.files:
         if not f.is_file():
-            print(f"transcribe: no such file: {f}", file=sys.stderr)
+            log(f"no such file: {f}")
             rc = 1
             continue
-        segs, info = model.transcribe(load_audio(f), language=a.lang, beam_size=a.beam, vad_filter=not a.no_vad)
-        if a.out is None:
-            if len(a.files) > 1:
-                print(f"== {f}")
-            if a.format == "srt":  # numbered blocks: render once
-                sys.stdout.write(render(list(segs), "srt"))
-            else:  # stream lines as segments finish
-                for s in segs:
-                    sys.stdout.write(render([s], a.format))
+        t0 = time.time()
+        audio = load_audio(f)
+        duration = len(audio) / SR
+        speech = [(t["start"] / SR, t["end"] / SR) for t in get_speech_timestamps(audio)]
+        lang = a.lang or model.detect_language(audio, vad_filter=not a.no_vad)[0]
+        turns = diarize(audio, a.device, jobs, a.threads, a.num_speakers) if speakers else []
+        if speakers:
+            log(f"{f.name}: {len({t[2] for t in turns})} speakers, {time.time() - t0:.0f} s")
+        edges = [0.0, *cut_points(speech, duration), duration]
+
+        def piece(span) -> list[Line]:
+            t, end = span
+            segs, _ = model.transcribe(audio[int(t * SR):int(end * SR)], language=lang, beam_size=a.beam,
+                                       vad_filter=not a.no_vad, word_timestamps=speakers,
+                                       condition_on_previous_text=False)  # a repeated line would feed itself
+            if not speakers:
+                return [Line(t + s.start, t + s.end, s.text) for s in segs]
+            return [x for s in segs for x in by_speaker([(t + w.start, t + w.end, w.word) for w in s.words], turns)]
+
+        if a.out is None and len(a.files) > 1:
+            print(f"== {f}")
+        lines: list[Line] = []
+        with ThreadPoolExecutor(jobs) as pool:
+            for got, end in zip(pool.map(piece, zip(edges, edges[1:])), edges[1:]):
+                if a.out is None:  # pieces print in order as they finish
+                    sys.stdout.write(render(got, a.format, lang, len(lines) + 1))
                     sys.stdout.flush()
-        else:
+                lines += got
+                log(f"{f.name}: {stamp(end)[:8]} of {stamp(duration)[:8]}, {time.time() - t0:.0f} s")
+        for s, e in untranscribed(speech, lines):
+            log(f"{f.name}: speech without text at {stamp(s)[:8]} - {stamp(e)[:8]}")
+        if a.out is not None:
             a.out.mkdir(parents=True, exist_ok=True)
             dst = a.out / f"{f.stem}.{ext}"
-            dst.write_text(render(list(segs), a.format), encoding="utf-8")
-            print(f"{f} -> {dst} ({info.language}, {info.duration:.0f} s)", file=sys.stderr)
+            dst.write_text(render(lines, a.format, lang), encoding="utf-8")
+            log(f"{f} -> {dst} ({lang}, {duration:.0f} s)")
     return rc
 
 

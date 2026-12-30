@@ -38,7 +38,7 @@ if want adb-unlock; then apt_install adb || die "apt install adb failed"; else s
 # claude-cred-switch: a link only (python3 stdlib)
 want claude-cred-switch || skip "claude-cred-switch (not in host key items)"
 
-# transcribe: a link only; a uv inline script (faster-whisper), uv builds its env on first run
+# transcribe: a link only; a uv inline script (faster-whisper, pyannote.audio), uv builds its env on first run
 if ! want transcribe; then skip "transcribe (not in host key items)"
 elif ! have uv; then warn "transcribe: uv missing (toolchains module installs it)"
 else keep "transcribe (uv script)"; fi

@@ -11,7 +11,7 @@ host file can pick a subset with `items = [...]` (default: all).
 | `dconf` | curated GNOME settings, one group per `files/dconf/<group>.ini` (dconf dump format) | each key compared with `dconf read`, only differing keys written; GUI session only; host key `dconf = [...]` picks groups |
 | `adb-unlock` | `~/.local/bin/adb-unlock` (link): wakes a USB-attached Android phone and swipes its lock screen away (relies on Extend Unlock; no PIN typed) | apt `adb` |
 | `claude-cred-switch` | `~/.local/bin/claude-cred-switch` (link): curses picker that copies one of `~/.claude/.credentials.json.<label>` over the active credentials | link only; holds no credentials itself |
-| `transcribe` | `~/.local/bin/transcribe` (link): speech to text with faster-whisper (Whisper large-v3, CPU int8 by default; `-l ko`, `-f srt`, `-o dir`); model cached in `~/.cache/huggingface/hub` | link only; a uv inline script, uv makes its env on first run |
+| `transcribe` | `~/.local/bin/transcribe` (link): speech to text with faster-whisper (Whisper large-v3, CPU int8 by default; `-l ko`, `-f srt`, `-o dir`), and who speaks with pyannote (`-s`, `--num-speakers N`); models cached in `~/.cache/huggingface/hub` | link only; a uv inline script, uv makes its env on first run (torch, about 6 GB); `-s` needs the terms of `pyannote/speaker-diarization-community-1` accepted and `hf auth login` |
 | `ccswap` | Claude account switcher | `uv tool install ccswap` (PyPI; latest) |
 | `qr` | terminal QR codes | apt `python3-qrcode` (ships `/usr/bin/qr`) |
 | `github-mcp-server` | GitHub's MCP server binary | latest GitHub release asset into `~/.local/bin` |
