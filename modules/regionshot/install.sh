@@ -28,7 +28,7 @@ fi
 # Desktop files cannot expand $HOME, so this one is rendered, not linked.
 dst="$HOME/.config/autostart/regionshot.desktop"
 tmp=$(mktemp)
-printf '[Desktop Entry]\nType=Application\nName=regionshot\nExec=%s --resident\nNoDisplay=true\n' "$bin/regionshot" > "$tmp"
+printf '[Desktop Entry]\nType=Application\nName=regionshot\nExec=%s --resident\nComment=Screen capture, waiting for Print\nIcon=applets-screenshooter\n' "$bin/regionshot" > "$tmp"
 if cmp -s "$tmp" "$dst"; then keep "$dst"
 else run mkdir -p "$(dirname "$dst")"; run install -m 0644 "$tmp" "$dst" && add "$dst"; fi
 rm -f "$tmp"
