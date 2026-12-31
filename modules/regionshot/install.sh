@@ -4,7 +4,7 @@
 . "$SETUP_ROOT/lib/common.sh"
 . "$SETUP_ROOT/lib/gnome-keys.sh"
 
-apt_install git make gcc pkg-config libx11-dev libxrandr-dev libxcomposite-dev libgl-dev zlib1g-dev libgtk-3-dev || die "apt install failed"
+apt_install git make gcc pkg-config libx11-dev libxrender-dev libxrandr-dev libxcomposite-dev libgl-dev zlib1g-dev libgtk-3-dev || die "apt install failed"
 
 dir=$(cfg_get dir "$HOME/regionshot"); dir=${dir/#\~/$HOME}
 repo=$(cfg_get repo)
@@ -17,7 +17,7 @@ fi
 
 run make --silent -C "$dir" || die "regionshot does not build"
 bin="$HOME/.local/bin"
-if cmp -s "$dir/regionshot" "$bin/regionshot" && cmp -s "$dir/regionshot-edit" "$bin/regionshot-edit"; then
+if cmp -s "$dir/build/regionshot" "$bin/regionshot" && cmp -s "$dir/build/regionshot-edit" "$bin/regionshot-edit"; then
   keep "regionshot and regionshot-edit in $bin"
 else
   run make --silent -C "$dir" install && add "regionshot and regionshot-edit -> $bin"
