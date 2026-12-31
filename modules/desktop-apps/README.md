@@ -15,7 +15,7 @@ already installed is kept.
 | `chatgpt` | newest `chatgpt` deb from the repo in the app's own `chatgpt.sources` (`persistent.oaistatic.com/codex-app-prod/linux/deb`); the deb installs its signing key and repo |
 | `obs-studio` | PPA `obsproject/obs-studio` |
 | `rustdesk` | latest `rustdesk-*-x86_64.deb` from the rustdesk/rustdesk GitHub release |
-| `vlc`, `remmina`, `filezilla`, `ksnip`, `gromit-mpx`, `pdfarranger` | Ubuntu archive |
+| `vlc`, `remmina`, `filezilla`, `gromit-mpx`, `pdfarranger` | Ubuntu archive |
 | `hoffice-hwp` | Hancom Office HWP deb from the private overlay (below) |
 | `gimp`, `firefox`, `scrcpy` | snaps |
 | `zotero` | the official Linux tarball (`zotero.org/download/client/dl?channel=release&platform=linux-x86_64`) unpacked into `~/.local/share/zotero`, linked as `~/.local/bin/zotero`, plus `~/.local/share/applications/zotero.desktop`; Zotero updates itself |
@@ -28,7 +28,7 @@ Excluded by the user: audacity, flameshot.
 ```toml
 [module.desktop-apps]
 apps = ["chrome", "edge", "slack", "zoom", "obsidian", "code", "chatgpt", "obs-studio", "vlc",
-        "remmina", "rustdesk", "filezilla", "ksnip", "gromit-mpx", "pdfarranger", "hoffice-hwp",
+        "remmina", "rustdesk", "filezilla", "gromit-mpx", "pdfarranger", "hoffice-hwp",
         "gimp", "firefox", "scrcpy", "zotero", "strata"]   # default: all of them
 ```
 

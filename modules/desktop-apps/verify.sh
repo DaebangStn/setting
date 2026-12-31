@@ -3,7 +3,7 @@
 . "$SETUP_ROOT/lib/common.sh"
 
 ALL_APPS="chrome edge slack zoom obsidian code chatgpt obs-studio vlc remmina rustdesk filezilla
-ksnip gromit-mpx pdfarranger hoffice-hwp gimp firefox scrcpy zotero strata"
+gromit-mpx pdfarranger hoffice-hwp gimp firefox scrcpy zotero strata"
 mapfile -t want < <(cfg_list apps)
 # shellcheck disable=SC2206
 [ ${#want[@]} -eq 0 ] && want=($ALL_APPS)
@@ -22,7 +22,7 @@ spec() {
     chatgpt) echo "chatgpt chatgpt" ;;
     obs-studio) echo "obs-studio obs" ;;
     rustdesk) echo "rustdesk rustdesk" ;;
-    vlc | remmina | filezilla | ksnip | gromit-mpx | pdfarranger) echo "$1 $1" ;;
+    vlc | remmina | filezilla | gromit-mpx | pdfarranger) echo "$1 $1" ;;
     hoffice-hwp) echo "hoffice-hwp -" ;;
     gimp | firefox | scrcpy) echo "snap:$1 $1" ;;
     zotero | strata) echo "local:$1 $1" ;;

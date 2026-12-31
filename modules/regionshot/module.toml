@@ -1,0 +1,4 @@
+name = "regionshot"
+purpose = "regionshot: capture a region, window, monitor or all of them, with an editor in the tray; Print and Ctrl+Alt+S"
+depends = ["base"]
+needs = ["sudo", "gui"]

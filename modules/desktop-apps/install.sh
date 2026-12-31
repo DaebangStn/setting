@@ -4,7 +4,7 @@
 . "$SETUP_ROOT/lib/common.sh"
 
 ALL_APPS="chrome edge slack zoom obsidian code chatgpt obs-studio vlc remmina rustdesk filezilla
-ksnip gromit-mpx pdfarranger hoffice-hwp gimp firefox scrcpy zotero strata"
+gromit-mpx pdfarranger hoffice-hwp gimp firefox scrcpy zotero strata"
 mapfile -t want < <(cfg_list apps)
 # shellcheck disable=SC2206
 [ ${#want[@]} -eq 0 ] && want=($ALL_APPS)
@@ -147,7 +147,7 @@ install_app() {
     obs-studio)
       if pkg_installed obs-studio; then keep "apt obs-studio"; else ppa obsproject/obs-studio && apt_install obs-studio; fi ;;
     rustdesk) from_github rustdesk rustdesk/rustdesk '^rustdesk-[0-9.]+-x86_64\.deb$' ;;
-    vlc | remmina | filezilla | ksnip | gromit-mpx | pdfarranger) apt_install "$1" ;;
+    vlc | remmina | filezilla | gromit-mpx | pdfarranger) apt_install "$1" ;;
     hoffice-hwp) app_hoffice_hwp ;;
     gimp | firefox | scrcpy) snap_install "$1" ;;
     zotero) app_zotero ;;

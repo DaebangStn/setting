@@ -14,17 +14,11 @@ Ghostty as the terminal, its font, and the GNOME keys around it. Needs a GUI ses
 - **JetBrainsMono Nerd Font**: the latest nerd-fonts release's `JetBrainsMono.tar.xz`,
   unpacked into `~/.local/share/fonts` (all six families: regular, Mono, Propo, each with and
   without ligatures), then `fc-cache`.
-- **GNOME custom keys** (gsettings), host key `keys = ["hrdrop", "ksnip"]` (default both):
-  - F4 → `$HOME/.local/bin/hrdrop` (the herdr drop-down; `hrdrop` is installed by the herdr
-    module). GNOME 46 on X11 has no GlobalShortcuts portal, so Ghostty's own `global:f4`
-    does not fire there; the GNOME key does.
-  - Print → `$HOME/.local/bin/ksnip-last-rect`, and GNOME's `show-screenshot-ui` is unbound
-    from Print so the custom key receives it.
-  Existing slots are matched by binding + command; a slot with the same binding but another
-  command is repointed; otherwise the first free `customN` slot is used.
-- **`~/.local/bin/ksnip-last-rect`** (link): captures ksnip's last rectangle (read from
-  `~/.config/ksnip/ksnip.conf`) with `maim` and opens it in ksnip, bypassing ksnip's
-  dual-monitor stride bug. apt `maim`, `ksnip`, `libnotify-bin` come with it.
+- **GNOME custom key** (gsettings): F4 → `$HOME/.local/bin/hrdrop` (the herdr drop-down; `hrdrop` is
+  installed by the herdr module). GNOME 46 on X11 has no GlobalShortcuts portal, so Ghostty's own
+  `global:f4` does not fire there; the GNOME key does. `lib/gnome-keys.sh` matches existing slots by
+  binding + command; a slot with the same binding but another command is repointed; otherwise the first
+  free `customN` slot is used. (Print belongs to the regionshot module.)
 - **`~/.config/autostart/hrdrop.desktop`**: preloads the hidden drop-down 5 s after login so F4
   is instant. Desktop files cannot expand `$HOME`, so it is rendered from
   `files/hrdrop.desktop.in` with this user's home, not linked; an existing file that differs
@@ -32,12 +26,11 @@ Ghostty as the terminal, its font, and the GNOME keys around it. Needs a GUI ses
 
 ## Why it is shaped this way
 
-- No `depends = ["herdr"]`: the keys and the autostart only store the path of `hrdrop`, so
+- No `depends = ["herdr"]`: the key and the autostart only store the path of `hrdrop`, so
   the install order does not matter and a host without herdr can still take Ghostty.
   `verify.sh` fails while `hrdrop` is missing, and `install.sh` warns.
 - Paths in gsettings are written with this user's `$HOME` at install time.
 
 ## Caveats
 
-- A Wayland session (Ubuntu 26.04) has no `maim` capture and needs a different Print tool;
-  this module targets GNOME on X11 (Ubuntu 24.04).
+- This module targets GNOME on X11 (Ubuntu 24.04).
